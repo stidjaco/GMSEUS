@@ -1,4 +1,5 @@
-# General environment for most notebooks (script2, 4, 7, 9, 10 and modules/).
+# BigPanel: general environment for most notebooks.
+# Used by: script2, script4, script7 (includes optimal tilt with pvlib), script8, script9, and modules/.
 # Setup (from the repository root):
 #   mamba env create -f envFiles/BigPanel.yml
 #   mamba activate BigPanel
@@ -7,9 +8,11 @@ name: BigPanel
 channels:
   - conda-forge
 dependencies:
+  # Core
   - python=3.12
   - numpy=1.26.4
   - pandas=2.2.1
+  # Geospatial
   - geopandas=1.1.4
   - shapely=2.2.0
   - pyproj=3.7.2
@@ -18,21 +21,27 @@ dependencies:
   - rasterio=1.5.0
   - libgdal=3.12.2
   - proj=9.7.1
+  # Analysis
   - scikit-learn=1.5.1
+  - opencv=4.12.0
+  # Plotting
   - matplotlib-base=3.8.3
   - matplotlib-scalebar=0.8.1
   - seaborn=0.13.2
   - contextily=1.6.0
+  # Solar (optimal tilt, generation)
+  - pvlib=0.16.1
+  - timezonefinder=8.2.0
+  # Spatial indexing and OpenStreetMap
   - osmnx=2.1.2
   - h3-py=4.1.1
   - h3pandas=0.2.6
-  - pvlib=0.16.1
-  - timezonefinder=8.2.0
+  # Web and file formats
   - requests=2.31.0
   - beautifulsoup4=4.15.0
   - openpyxl=3.1.4
   - xlrd=2.0.1
-  - opencv=4.12.0
+  # Notebook kernel, certificates, and pip
   - ipykernel=6.29.3
   - ca-certificates
   - certifi
