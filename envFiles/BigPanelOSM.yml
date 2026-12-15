@@ -1,30 +1,38 @@
-# OpenStreetMap environment for script1 (Overpass API and bulk PBF methods).
+# BigPanelOSM: OpenStreetMap environment (Overpass API and bulk PBF methods).
+# Used by: script1.
 # Setup (from the repository root):
 #   mamba env create -f envFiles/BigPanelOSM.yml
 #   mamba activate BigPanelOSM
-#   pip install -e .      # editable install of utils/ (gmseusUtils, osmUtils); see README
+#   pip install -e .      # editable install of utils/ (gmseusUtils, osmUtils, figureTheme); see README
 name: BigPanelOSM
 channels:
   - conda-forge
 dependencies:
+  # Core
   - python=3.11
   - numpy=2.3.5
   - pandas=2.3.3
+  - libblas=*=*openblas # OpenBLAS, not MKL: MKL 2025 crashes numpy when VS Code fails to activate the env
+  # Geospatial
   - geopandas=1.1.1
   - shapely=2.1.2
   - pyproj=3.7.2
   - rtree=1.4.1
   - rasterio=1.4.3
+  # Analysis
   - scikit-learn=1.7.2
   - scipy=1.16.3
+  # Plotting
   - matplotlib-base=3.10.8
   - matplotlib-scalebar=0.9.0
+  # OpenStreetMap
   - osmnx=2.0.7
+  - pyosmium=4.3.2
+  # Web
   - requests=2.32.5
-  - libblas=*=*openblas  # OpenBLAS, not MKL: MKL 2025 crashes numpy when VS Code fails to activate the env
+  # Notebook kernel, certificates, and pip
   - ipykernel=7.1.0
   - ca-certificates
   - certifi
   - openssl
   - pip
-  - pyosmium=4.3

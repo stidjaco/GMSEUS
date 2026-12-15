@@ -233,6 +233,17 @@ def getIoU(gdf1, gdf2):
     intersections['propDiff'] = (intersections['areaB'] - intersections['areaA']) / intersections['areaA']
     return intersections
 
+# Convert to decimal degrees; passes through values that are already decimal
+def stringToDecimalDegrees(s):
+    import re
+    s = str(s).replace('Â', '').strip()
+    m = re.match(r"""(-?[\d.]+)°([\d.]+)'([\d.]+)"?([NSEW]?)""", s)
+    if not m:
+        return float(s)
+    d, mi, se, hemi = m.groups()
+    dd = abs(float(d)) + float(mi) / 60 + float(se) / 3600
+    return -dd if hemi in ('S', 'W') or d.startswith('-') else dd
+
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ GM-SEUS General Functions
 
 # Function to format the existing solar array datasets to the desired schema
@@ -554,7 +565,7 @@ def checkArrayGeometries(arrays, config):
     arrays['tempDissolveID'] = (1 + np.arange(len(arrays)))  # Create a temporary ID for dissolving
     arrays = arrays.explode(index_parts=False)
     arrays['tempArea'] = arrays['geometry'].area
-    arrays = arrays[arrays['tempArea'] >= minPanelRowArea]
+    arrays = arrays[(arrays['tempArea'] >= minPanelRowArea) & (arrays['tempArea'] > 0)] # > 0 also removes linestrings and points when minPanelRowArea is 0
     arrays = arrays.dissolve(by=['tempDissolveID'], as_index=False)
     arrays = arrays.drop(columns=['tempArea', 'tempDissolveID'])
     arrays = arrays.reset_index(drop=True)
@@ -563,7 +574,7 @@ def checkArrayGeometries(arrays, config):
 # Function to create an array from a set of panel rows based on the distance between them
 # Array membership uses the original round buffer-dissolve-unbuffer (BDU), so arrays are identical to prior GM-SEUS versions.
 # Array outlines use a mitre BDU within each array, which keeps square corners and far fewer vertices than round joins.
-def createArrayFromPanels(panelsGDF, buffDist, dissolveID, config, areaID='area', getArrayStats=True):
+def createArrayFromPanels(panelsGDF, buffDist, dissolveID, config, areaID='area', getArrayStats=True, explodeGroups=False):
 
     # Create a copy of the panels GeoDataFrame to avoid modifying the original
     panels = panelsGDF.copy().reset_index(drop=True)
@@ -581,8 +592,8 @@ def createArrayFromPanels(panelsGDF, buffDist, dissolveID, config, areaID='area'
     roundArrays = roundArrays.dissolve(by=[dissolveID], as_index=False)
     roundArrays['geometry'] = roundArrays.buffer(buffDist * -1)
 
-    # If a temporary dissolveID was created, explode arrays
-    if dissolveID == 'tempDissolveID':
+    # If a temporary dissolveID was created, or explodeGroups is True (dissolveID is a category such as Source, not an array ID), explode arrays
+    if dissolveID == 'tempDissolveID' or explodeGroups:
         roundArrays = roundArrays.explode(index_parts=False).reset_index(drop=True)
 
     # Keep the dissolveID value under a separate name (checkArrayGeometries drops tempDissolveID), then remove erroneous near-zero geometries
@@ -617,6 +628,9 @@ def createArrayFromPanels(panelsGDF, buffDist, dissolveID, config, areaID='area'
     # Remove collinear vertices left by the union with panel edges (1 cm tolerance)
     arrays['geometry'] = arrays.simplify(0.01)
 
+    # Remove erroneous geometries (e.g., linestrings) the mitre outline and union can create
+    arrays = checkArrayGeometries(arrays, config)
+
     # Carry the user-provided dissolveID onto the arrays (not needed for the temporary dissolveID)
     if dissolveID != 'tempDissolveID':
         arrays = arrays.merge(roundArrays[['tempArrayID', 'grpKey']].rename(columns={'grpKey': dissolveID}), on='tempArrayID', how='left')
@@ -633,6 +647,67 @@ def createArrayFromPanels(panelsGDF, buffDist, dissolveID, config, areaID='area'
     arrays = arrays.drop(columns=['tempArrayID', 'tempDissolveID', 'grpKey'], errors='ignore')
     arrays = arrays.reset_index(drop=True)
     return arrays
+
+# Function to create a project boundary for each array: outline the array, add a mitred outward buffer, fill holes, simplify, and split neighbor overlaps at the midline.
+# Arrays are never combined. Returns one row per input array, with all input attributes, the project polygon as geometry, and totProjArea (m2).
+# Buffer by the array's own capacity: below capCutoff the IFC 10 ft (3 m) vegetation clearance, at or above it the IFC 20 ft fire access road plus margin (7 m).
+# Only arrays delineated from panel-rows (bufferFlag column True) are buffered; others keep their outline.
+def createProjectsFromArrays(arraysGDF, config, buffDist=None, projectBuff=(3, 7), capField='capMWDC', capCutoff=0.3, bufferFlag=None):
+    '''
+    Requires the following code before the function is run: 
+    # Flag arrays delineated from panel-rows (manually by Source, or by our approach with newBound = 1); only their projects are buffered
+    panelBoundariesSources = config['panelBoundariesSources']
+    gmseus_arrays['panelBound'] = (gmseus_arrays['newBound'] == 1) | gmseus_arrays['Source'].isin(panelBoundariesSources)
+    '''
+
+    import shapely
+    from shapely.geometry import Polygon
+
+    # Grouping distance used to close gaps between the pieces of one multipart array
+    buffDist = buffDist or config['panelArrayBuff'] * 2
+
+    # Outline each array on its own (one ID per array, so arrays are never combined). No minimum part area: minPanelRowArea is for panel-rows.
+    arrays = arraysGDF.reset_index(drop=True)
+    outline = createArrayFromPanels(arrays[['geometry']].assign(rid=arrays.index), buffDist, 'rid', {**config, 'minPanelRowArea': 0}, '', False)
+    projects = gpd.GeoDataFrame(geometry=outline.set_index('rid').geometry.reindex(arrays.index).values, crs=arrays.crs)
+
+    # Buffer distance per array from its own flag and capacity (0 = not buffered), and a simplification tolerance just below it
+    # (so the simplified outline can never reach the array)
+    small, utility = projectBuff
+    flag = arrays[bufferFlag].astype(bool).values if bufferFlag else np.ones(len(arrays), bool)
+    buff = np.where(~flag, 0, np.where(arrays[capField] < capCutoff, small, utility)).astype(float)
+
+    # Mitred outward buffer, drop interior holes, then simplify (Douglas-Peucker removes the row-end sawtooth)
+    arrayOutline = projects.geometry.values
+    projects['geometry'] = shapely.buffer(projects.geometry.values, buff, join_style='mitre', mitre_limit=10.0)
+    projects['geometry'] = projects.geometry.apply(lambda g: unary_union([Polygon(p.exterior) for p in getattr(g, 'geoms', [g])]))
+    projects['geometry'] = shapely.simplify(projects.geometry.values, np.maximum(buff - 1, 0), preserve_topology=True)
+
+    # Split overlaps between neighbors at the midline: each overlap goes to whichever array is nearest.
+    # Nearest is found with Voronoi cells of the array-outline vertices (plus a point every 5 m) near the overlaps.
+    hits = gpd.sjoin(projects[['geometry']], projects[['geometry']], predicate='intersects')
+    hits = hits[hits.index < hits['index_right']]
+    if not hits.empty:
+        geoms = projects.geometry.values.copy()
+        overlap = unary_union(shapely.intersection(geoms[hits.index], geoms[hits['index_right']]))
+        near = overlap.buffer(utility + 1)
+        ids = np.unique(np.r_[hits.index, hits['index_right']])
+        xy = [shapely.get_coordinates(shapely.segmentize(arrayOutline[k].boundary.intersection(near), 5.0)) for k in ids]
+        owner = np.repeat(ids, [len(c) for c in xy])
+        xy, first = np.unique(np.concatenate(xy).round(3), axis=0, return_index=True)  # Voronoi needs distinct points
+        cells = np.array(shapely.voronoi_polygons(shapely.multipoints(xy), extend_to=near, ordered=True).geoms)
+        for k in ids:
+            geoms[k] = geoms[k].difference(overlap.difference(unary_union(cells[owner[first] == k])))
+        projects['geometry'] = geoms
+
+    # Remove erroneous geometries (e.g., linestrings) the mitre outline and union can create
+    projects = checkArrayGeometries(projects, config)
+
+    # Same rows and attributes as the input, with the project polygon as geometry and its area in m2
+    out = arraysGDF.copy()
+    out[out.geometry.name] = projects.geometry.values
+    out['totProjArea'] = out.geometry.area.round(2)
+    return out
 
 # Define a function that groups solar panels by mount type and proximity
 def groupArrayByVariableAndProximity(gdf, buffer_distance, variable):

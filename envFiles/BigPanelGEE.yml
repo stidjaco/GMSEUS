@@ -1,23 +1,33 @@
-# Google Earth Engine environment for script5 (and modules/dev/getLULC).
+# BigPanelGEE: Google Earth Engine and remote imagery environment.
+# Used by: script3 (local panel-rows from Planetary Computer NAIP), script5, script6, and modules/dev/getLULC.
 # Setup (from the repository root):
 #   mamba env create -f envFiles/BigPanelGEE.yml
 #   mamba activate BigPanelGEE
-#   pip install -e .      # editable install of utils/ (gmseusUtils, osmUtils); see README
+#   pip install -e .      # editable install of utils/ (gmseusUtils, osmUtils, figureTheme); see README
 name: BigPanelGEE
 channels:
   - conda-forge
 dependencies:
+  # Core
   - python=3.12
   - numpy=2.0.1
   - pandas=2.2.2
+  # Geospatial
   - geopandas=1.0.1
   - shapely=2.1.2
   - rasterio=1.4.3
+  # Analysis
   - scikit-learn=1.5.1
+  - scipy=1.14.0
+  # Plotting
   - matplotlib-base=3.9.1
   - matplotlib-scalebar=0.9.0
+  # Google Earth Engine
   - earthengine-api=0.1.413
   - geemap=0.33.1
+  # Web
+  - requests=2.32.3
+  # Notebook kernel, certificates, and pip
   - ipykernel=6.29.5
   - ca-certificates
   - certifi
