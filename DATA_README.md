@@ -7,22 +7,23 @@ This is the data README. It describes the files and attributes in the data repos
 This is the 2026 release of GM-SEUS (version 3.0). All input datasets are up-to-date through November 16th, 2026. All technical updates are documented in the `CHANGELOG.md`.
 
 ### Major Technical Updates
-* Separated **projects** from **arrays**. An array is one or more adjacent panel-rows of the same installation year and the row-spacing between them. A project is the full development area of one installation, comprising one or more arrays with fencing, setback, and supporting infrastructure. Projects and arrays are now separate datasets linked by **projectID**
-* Added an **inverter** dataset (centroids), with each inverter linked to its project by **projectID**
+* Separated **projects** from **arrays**. An array is one or more adjacent panel-rows of the same installation year and the row-spacing between them. A project is the full development area of one installation, comprising one or more arrays with fencing, setback, and supporting infrastructure. Projects and arrays are now separate datasets linked by **projectID**. Motivated in part by [Hu et al. (2025)](https://doi.org/10.1038/s43247-025-02862-5)
+* Project boundaries are approximated by a 20 m buffer-dissolve-union of arrays, leaving a small buffer (3 m below 0.3 MW, 7 m at or above 0.3 MW) to cover the fenced area required by international fire code for vegetation control and fire apparatus access roads. Array and project boundaries now use mitred joins, giving simpler boundaries
+* Added an **inverter** dataset of 11,223 inverter centroids from OpenStreetMap (national), the NLR Panel-Segmentation Project (Texas), and GM-SEUS manual digitization (Michigan), with each inverter linked to its project by **projectID**
 * Added estimated module count (**numMod**) and module configuration (**modConfig**)
 * Reported project capacity is now divided among the arrays of a project by array area, so array capacities sum to the reported project capacity
-* Installation year is now consistent within a project: arrays without a reported installation year take the reported year of their project, and otherwise the latest estimated year in the project
+* Improved installation year detection, now run locally on seasonal Landsat composites (range: 2006-2025; project-level error against USPVDB: MAE 1.09 years, mean signed error -0.02 years, where negative is estimated early)
+* Installation year is now consistent within a project: a reported year takes precedence over an estimated year, and arrays without a reported year take the year of their project
 * CdTe module efficiency is now taken from First Solar module datasheets by installation year
-* Panel-row delineation now uses the most recent NAIP imagery (through 2025) from the Microsoft Planetary Computer, and installation year estimation uses seasonal Landsat composites with local temporal segmentation
-* Added new source datasets: RISESC, PanelSeg, WestUS, and SATLAS (see **Downloaded Data Files**)
+* Panel-row extraction now uses the most recent NAIP imagery (through November 2025) from the Microsoft Planetary Computer, adding 3,083,007 new panel-rows (575 km<sup>2</sup>) across 11,865 arrays
+* Added new source datasets: RISESC, PanelSeg, WestUS, and SATLAS, and new panel-rows and array boundaries from GM-SEUS manual digitization (see **Downloaded Data Files**)
 * Added a commission error dataset as an exclusionary resource, alongside rooftop arrays
 * Reorganized the data repository (see hierarchy below). Spatial files are provided as geopackages, and attributes as comma separated values. Shapefiles are no longer provided, and file names no longer include the release year
 
 ## GM-SEUS Dataset Description
 All derived data products are available in this Zenodo Repository. All input datasets can be downloaded from the source files described in **Downloaded Data Files**. All intermediate products are available upon request, and are automatically generated in the processing of the code repository.
 
-<!-- TODO (v3.0): update the values in this paragraph from the "Print Summary Statistics for the README" section of script8_prepRepository.ipynb -->
-GM-SEUS v3.0 includes [TBD] commercial- and utility-scale ground-mounted solar photovoltaic and concentrating solar energy projects ([TBD] GW<sub>DC</sub>), comprising [TBD] arrays and spanning [TBD] km<sup>2</sup> of project area. Of these, [TBD] arrays ([TBD] GW<sub>DC</sub>) include detailed panel-row geometries, comprising [TBD] million unique solar panel-rows across [TBD] km<sup>2</sup>. When restricted to arrays with high source confidence (**sourceConf**), the dataset contains [TBD] arrays, representing [TBD] GW<sub>DC</sub> and [TBD] km<sup>2</sup>. The dataset also includes [TBD] inverters within [TBD] projects.
+GM-SEUS v3.0 includes 20,565 commercial- and utility-scale ground-mounted solar photovoltaic and concentrating solar energy projects (265.5 GW<sub>DC</sub>), comprising 33,253 arrays and spanning 4,595 km<sup>2</sup> of project area. Of these, 23,927 arrays (140.0 GW<sub>DC</sub>) include detailed panel-row geometries, comprising 5.4 million unique solar panel-rows across 901 km<sup>2</sup>. When restricted to arrays with high source confidence (**sourceConf**), the dataset contains 28,822 arrays, representing 181.4 GW<sub>DC</sub> and 3,100 km<sup>2</sup>. The dataset also includes 11,223 inverters within 944 projects.
 
 The dataset hierarchy is as follows:
 
@@ -41,12 +42,11 @@ GMSEUS/
 │       ├── GMSEUS_RooftopArrays_v3_0.gpkg
 │       └── GMSEUS_CommissionErrorArrays_v3_0.gpkg
 ├── Attributes/
-│   ├── Core/
-│   │   ├── GMSEUS_Projects_v3_0.csv
-│   │   ├── GMSEUS_Arrays_v3_0.csv
-│   │   ├── GMSEUS_PanelRows_v3_0.csv
-│   │   └── GMSEUS_Inverters_v3_0.csv
-│   └── EnergyEmissions/
+│   └── Core/
+│       ├── GMSEUS_Projects_v3_0.csv
+│       ├── GMSEUS_Arrays_v3_0.csv
+│       ├── GMSEUS_PanelRows_v3_0.csv
+│       └── GMSEUS_Inverters_v3_0.csv
 └── Docs/
     ├── README.md
     ├── (data dictionary)
@@ -72,19 +72,16 @@ Exclusion datasets are non-exhaustive, and are intended as exclusionary resource
 * **GMSEUS_RooftopArrays_v3_0**: Arrays from input source datasets reported or determined to be rooftop arrays by intersection with OpenBuildingMap building footprints (EPSG:6350), geopackage
 * **GMSEUS_CommissionErrorArrays_v3_0**: Array boundaries from input source datasets or prior GM-SEUS versions determined not to be ground-mounted solar arrays (e.g., greenhouses, roads), compiled from manual verification (EPSG:6350), geopackage
 
-### Attributes/EnergyEmissions
-Reserved for electricity generation and emissions attributes. No files in this version.
-
 ### Products not updated in this version
 The NAIP training dataset (`NAIPtrainRF`), random forest classifier (`NAIPclassifyRF`), labeled images for deep learning (`LabeledImages`), and digitization workflow documentation have not been updated beyond earlier versions, and remain available in the [v2.1 data repository](https://doi.org/10.5281/zenodo.14827818).
 
 ## Attribute Fields
-Missing numeric values are `-9999`, and missing categorical values are `unknown`.
+Missing numeric values are `-9999`, and missing categorical values are `unknown`. The exceptions in v3.0 are project **name** and **storTech**, which are blank where not reported.
 
 ### We provide the following attribute fields in GM-SEUS Projects
 
 * **projectID**: unique numeric ID of each solar project in GM-SEUS, unitless
-* **name**: project name from source datasets where available, unitless
+* **name**: project name from source datasets where available. Else, blank, unitless
 * **Source**: boundary source from existing datasets of the array with the most panel-row area in the project, unitless
 * **sourceConf**: geometry confidence rating (`high`, `medium`, or `low`) derived from the array **Source** and panel-row presence, of the array with the most panel-row area in the project, unitless
 * **nativeID**: numeric ID from the source spatial dataset if an indexing system existed, unitless
@@ -108,7 +105,7 @@ Missing numeric values are `-9999`, and missing categorical values are `unknown`
 * **effInit**, **GCR2**, **tilt**, **tiltEst**, **avgAzimuth**, **avgLength**, **avgWidth**, **avgSpace**: average of the arrays within the project, weighted by panel-row area (see arrays for definitions and units)
 * **GCR1**: 0-1, the ratio of project **totRowArea** to project **arrayArea**, unitless
 * **storage**: whether the project is co-located with battery storage (`Yes`, `No`, or `Unknown`), from USPVDB and LBNL USS, unitless
-* **storTech**: storage technology type (e.g., lithium-ion), from LBNL USS, unitless
+* **storTech**: storage technology type (e.g., lithium-ion), from LBNL USS. Else, blank, unitless
 * **storMW**: storage power capacity, from LBNL USS, MW
 * **storMWh**: storage energy capacity, from LBNL USS, MWh
 * **storInstYr**: storage installation year, from LBNL USS, year
@@ -142,14 +139,14 @@ Missing numeric values are `-9999`, and missing categorical values are `unknown`
 * **modConfig**: estimated number of modules deep (in portrait) across the short edge of a panel-row, for fixed- and single-axis arrays with panel-rows: `1P`, `2P`, or `3P+`. Two modules deep in landscape count as one in portrait. Else, `unknown`, unitless
 * **effInit**: initial module efficiency estimated from **modType** and **instYr**, taken from the annual LBNL Tracking the Sun report for crystalline silicon and thin-film modules, and from First Solar module datasheets for `cdte`, fraction (0-1)
 * **GCR1**: 0-1, the ratio of **totRowArea** to **arrayArea**. This is also called packing factor. If **numRow** is greater than 0, **GCR1** is an actual **GCR1** for the array. Otherwise, **GCR1** is estimated by linear regression of latitude and longitude by mount and module type, unitless
-* **GCR2**: 0-1, the ratio of the average width of the panel-row short edge (**avgWidth**) to the horizontal ground distance between identical panel-row points, defined as the sum of **avgWidth** and **avgSpace**. If **numRow** is greater than 0, **GCR2** is an actual **GCR2** for the array. Otherwise, **GCR2** is estimated by linear regression of latitude and longitude by mount and module type, unitless
+* **GCR2**: 0-1, the ratio of the average width of the panel-row short edge (**avgWidth**) to the horizontal ground distance between identical panel-row points, defined as the sum of **avgWidth** and **avgSpace**. If **avgSpace** is available, **GCR2** is an actual **GCR2** for the array. Otherwise, **GCR2** is estimated by linear regression of latitude and longitude by mount and module type, unitless
 * **mount**: mount technology derived from the azimuth and geometry of each panel-row within the array or from existing sources, with preference given to newly derived mount technology. Either `fixed_axis`, `single_axis`, `dual_axis`, `mixed`, or `mixed_` with a lower-case letter denoting the mixed mounts (e.g., `mixed_fs`). Else, `unknown`, unitless
 * **tilt**: panel-row tilt for fixed-axis arrays (including arrays with mixed-mounting) from existing sources and filled in by **tiltEst**, degrees from zenith
-* **tiltEst**: estimated panel-row tilt for fixed-axis arrays (including arrays with mixed-mounting) estimated using pvlib, degrees above horizontal
+* **tiltEst**: estimated optimal panel-row tilt for fixed-axis arrays (including arrays with mixed-mounting), degrees above horizontal. In v3.0, this is a temporary estimate from latitude only (-0.0049 × **latitude**² + 1.0888 × **latitude**; Martin-Chivelet, 2016), because PVGIS was offline when this version was made. It does not account for **avgAzimuth** or local weather, and is typically 12 degrees steeper than the tilt reported by USPVDB. It fills **tilt** for 8,137 of the 12,725 arrays with a tilt. The next version will return to estimates from pvlib and PVGIS
 * **avgAzimuth**: median estimated azimuth of panel-rows within array bounds or reported azimuth from existing sources, with preference given to newly estimated azimuth. For single-axis tracking arrays, this is the cardinal direction of the long edge. For all other mount types, this is the cardinal direction of the panel-row face, degrees from north
 * **avgLength**: median length of the long edge of panel-rows within an array, meters
 * **avgWidth**: median length of the short edge of panel-rows within an array, meters
-* **avgSpace**: median spacing between the solar array rows, in meters, between edges of the panel-row projected onto the ground, meters
+* **avgSpace**: median spacing between the solar array rows, in meters, between edges of the panel-row projected onto the ground, meters. Not available for arrays without panel-rows, or without neighboring panel-rows (e.g., a single panel-row)
 * **grndCvr**: ground cover management classification derived from external datasets, with agrivoltaic arrays labeled as `vegetation` (from NLR InSPIRE) and parking-lot arrays labeled as `impervious` (from California Energy Commission). Else, `unknown`, unitless
 * **STATEFP**: unique geographic identifier for the U.S. Census Bureau state entity, unitless
 * **COUNTYFP**: unique geographic identifier for the U.S. Census Bureau county entity, unitless
@@ -162,8 +159,7 @@ Project **name** and storage attributes (**storage**, **storTech**, **storMW**, 
 
 * **panelID**: unique numeric ID of the panel-row in GM-SEUS, unitless
 * **arrayID**: unique numeric ID of each solar array in GM-SEUS that the panel-row is associated with, unitless
-* **Source**: boundary source of the array that the panel-row is associated with, unitless
-* **pnlSource**: panel-row boundary source from existing panel-row datasets, newly digitized panel-rows, or GM-SEUS (NAIP), unitless
+* **Source**: panel-row boundary source from existing panel-row datasets, newly digitized panel-rows, or GM-SEUS (NAIP), unitless. The source of the array a panel-row belongs to is on the array (linked by **arrayID**)
 * **rowArea**: top-down or apparent panel-row area directly from the output of image classification, m²
 * **rowWidth**: length of the short edge of the panel-row, meters
 * **rowLength**: length of the long edge of the panel-row, meters
@@ -181,6 +177,44 @@ Project **name** and storage attributes (**storage**, **storTech**, **storMW**, 
 * **invType**: inverter type where reported by the source. Else, `unknown`, unitless
 * **geometry**: inverter centroid, meters
 * **version**: GM-SEUS version in which the inverter geometry and attributes are derived, unitless
+
+### We provide the following attribute fields in GM-SEUS NAIP Arrays (Supplemental)
+
+* **tmpArrID**: temporary numeric ID of the array the panel-rows were extracted from. Links NAIP Arrays to NAIP Panel-Rows only, and does not match **arrayID** in the core datasets, unitless
+* **numPanels**: number of NAIP panel-rows within the array, unitless
+* **pnlArea**: sum of the area of NAIP panel-rows within the array, m²
+* **arrayArea**: total land footprint of the array boundary, m²
+* **PmArRatio**: ratio of the array boundary perimeter to its area, m<sup>-1</sup>
+* **Source**: always `GMSEUS_NAIP_v3_0`, unitless
+* **geometry**: array boundary from a buffer-dissolve-erode of NAIP panel-rows, meters
+* **version**: GM-SEUS version in which the array geometry and attributes are derived, unitless
+
+### We provide the following attribute fields in GM-SEUS NAIP Panel-Rows (Supplemental)
+
+* **tmpArrID**: temporary numeric ID of the array the panel-row was extracted from (see NAIP Arrays), unitless
+* **nativeID**: ID of that array from the source spatial dataset, if an indexing system existed, unitless
+* **Source**: always `GMSEUS_NAIP_v3_0`, unitless
+* **pnlNum**: number of panel-rows first extracted from the array, before quality control, unitless
+* **naipDate**: acquisition date of the NAIP imagery the panel-row was extracted from, date
+* **area**: top-down or apparent panel-row area directly from the output of image classification, m²
+* **mount**: mount technology (`fixed_axis`, `single_axis`, or `dual_axis`) of the panel-row from its azimuth and **lengthRatio**, unitless
+* **azimuth**: azimuth of the panel-row, with 0 at North, degrees
+* **shortEdge**, **longEdge**: length of the short and long edges of the minimum rotated rectangle around the panel-row, meters
+* **lengthRatio**: ratio of **longEdge** to **shortEdge**, unitless
+* **perimeter**: perimeter of the panel-row, meters
+* **PmArRatio**: ratio of **perimeter** to **area**, m<sup>-1</sup>
+* **compactness**: 0-1, Polsby-Popper compactness (4π × **area** / **perimeter**²), where 1 is a circle, unitless
+* **areaRatio**: 0-1, ratio of **area** to the area of the north-south aligned bounding box around the panel-row, unitless
+* **QAQC**: number of quality control checks the panel-row failed (0 or 1; panel-rows that failed more were removed). The checks compare its mount, **PmArRatio**, **lengthRatio**, **areaRatio**, and **compactness** to the other panel-rows in the array, unitless
+* **panelID**: unique numeric ID of the panel-row within this file. Does not match **panelID** in the core datasets, unitless
+* **geometry**: top-down or perceived geometry, meters
+* **version**: GM-SEUS version in which the panel-row geometry and attributes are derived, unitless
+
+### We provide the following attribute fields in GM-SEUS Rooftop Arrays and Commission Error Arrays (Exclusions)
+
+* **Source**: source dataset of the array boundary, unitless
+* **geometry**: array boundary from the source dataset, meters
+* **version**: GM-SEUS version in which the exclusion dataset was released, unitless
 
 ## Downloaded Data Files -- Used in Creation of GM-SEUS (not included in this repository)
 Input data files downloaded from various sources are not included in this data release. Data used included numerous **Solar Databases** (array-polygon and array-point), the LBNL Tracking the Sun Report, First Solar module datasheets, EIA Form 860, and TIGER Counties. TIGER Counties data are widely available so we do not describe them here.

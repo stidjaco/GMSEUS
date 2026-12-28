@@ -7,9 +7,12 @@ import glob
 import importlib.util
 from pathlib import Path
 import warnings
+import shapely
 from shapely.ops import unary_union
 from shapely.geometry import Polygon, mapping
 from sklearn.linear_model import LinearRegression
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 # Import libraries for plotting
 import matplotlib.pyplot as plt
@@ -98,6 +101,37 @@ def load_all_gdf(path, extension, target_crs):
     # Directly concatenate and reproject
     return gpd.GeoDataFrame(pd.concat(gdfs, ignore_index=True)).to_crs(target_crs)
 
+# Function to convert a spatial file to another file type (e.g., a geopackage to a shapefile to upload to GEE). The new file is saved next to the original.
+# All intermediate products are saved as geopackages, because a shapefile cuts column names to 10 characters, has a 2 GB limit, and can make a valid shape invalid.
+def convertSpatialFile(filePath, inType, outType):
+    # filePath: path of the file to convert, with or without its extension
+    # inType, outType: 'gpkg', 'shp', or 'geojson'
+    # Usage: gu.convertSpatialFile(os.path.join(derivedTemp_path, 'GMSEUS_Arrays_GroundMounted.gpkg'), 'gpkg', 'shp')
+    drivers = {'gpkg': 'GPKG', 'shp': 'ESRI Shapefile', 'geojson': 'GeoJSON'}
+    inType, outType = inType.lower().lstrip('.'), outType.lower().lstrip('.')
+    if inType not in drivers or outType not in drivers or inType == outType:
+        raise ValueError(f'inType and outType must be two different types from: {list(drivers)}')
+
+    # Set the input and output paths
+    basePath = str(filePath)
+    if basePath.lower().endswith(f'.{inType}'):
+        basePath = basePath[:-len(inType) - 1]
+    inPath, outPath = f'{basePath}.{inType}', f'{basePath}.{outType}'
+    gdf = gpd.read_file(inPath)
+
+    # Shapefiles cut column names to 10 characters, so print the ones that will change. GeoJSON files are always in EPSG:4326.
+    if outType == 'shp':
+        longNames = [col for col in gdf.columns if len(col) > 10 and col != gdf.geometry.name]
+        if longNames:
+            print('Column names that will be shortened to 10 characters:', longNames)
+    elif outType == 'geojson':
+        gdf = gdf.to_crs(epsg=4326)
+
+    # Export
+    gdf.to_file(outPath, driver=drivers[outType])
+    print(f'Saved {len(gdf)} rows to {outPath}')
+    return outPath
+
 # Function to get H3 hexagons covering an AOI geometry at a specified resolution
 def getH3(aoi_geom, res=5, toCRS='EPSG:4326'):
     """
@@ -114,8 +148,8 @@ def getH3(aoi_geom, res=5, toCRS='EPSG:4326'):
     # Get H3 res 5 polygons
     h3_gdf = gu.getH3(aoi, res=4, toCRS=toCRS)
 
-    # Save to a shapefile
-    h3_gdf.to_file(os.path.join(derivedTemp_path, r'NA_AOI_h3res4.shp'), driver='ESRI Shapefile')
+    # Save to a geopackage
+    h3_gdf.to_file(os.path.join(derivedTemp_path, r'NA_AOI_h3res4.gpkg'))
 
     # Plot AOI H3 hexagons, small white border with dark grey theme fill
     fig, ax = plt.subplots(figsize=(8, 8))
@@ -162,7 +196,8 @@ def getH3(aoi_geom, res=5, toCRS='EPSG:4326'):
     return gdf_hex
 
 # Define a function to calculate the intersection over union (and all related metrics) of any two gdf datasets accounting for multiple potential intersections
-def getIoU(gdf1, gdf2):
+# Shapes smaller than minArea (m2) are ignored. The default is for arrays; use a smaller value (e.g., config minPanelRowArea) for panel-rows.
+def getIoU(gdf1, gdf2, minArea=45):
 
     # Explode both datasets into polygons, dissolve overlapping geometries, and explode again into spatially unique polygons
     gdf1 = gdf1.explode(index_parts=False).reset_index(drop=True)
@@ -172,12 +207,11 @@ def getIoU(gdf1, gdf2):
     gdf1 = gdf1.explode(index_parts=False).reset_index(drop=True)
     gdf2 = gdf2.explode(index_parts=False).reset_index(drop=True)
 
-    # Drop all resulting polygons less than 45 square meters
-    minArrayArea = 45 # 45 square meters
+    # Drop all resulting polygons less than minArea square meters
     gdf1['origArea_1'] = gdf1['geometry'].area
     gdf2['origArea_2'] = gdf2['geometry'].area
-    gdf1 = gdf1[gdf1['origArea_1'] > minArrayArea].reset_index(drop=True)
-    gdf2 = gdf2[gdf2['origArea_2'] > minArrayArea].reset_index(drop=True)
+    gdf1 = gdf1[gdf1['origArea_1'] > minArea].reset_index(drop=True)
+    gdf2 = gdf2[gdf2['origArea_2'] > minArea].reset_index(drop=True)
 
     # Add a tempIOUid column to both datasets that is the index
     gdf1['tempIOUid_1'] = gdf1.index
@@ -189,31 +223,21 @@ def getIoU(gdf1, gdf2):
     # Perform the intersection operation to get the actual intersection geometries
     intersections['geometry'] = intersections.apply(lambda row: gdf1.loc[row['tempIOUid_1'], 'geometry'].intersection(gdf2.loc[row['tempIOUid_2'], 'geometry']), axis=1)
 
-    # Now dissolve intersections by tempIOUid_1 and tempIOUid_2
-    intersections = intersections.dissolve(by=['tempIOUid_1'], aggfunc='sum').reset_index()
-    intersections = intersections.dissolve(by=['tempIOUid_2'], aggfunc='sum').reset_index()
+    # Group every shape that is connected by overlaps, in either direction and through any chain (e.g., A1-B1, A1-B2, and A2-B2 are one group). 
+    # Each shape is in one group only, so its area is counted once.
+    numShapes = len(gdf1) + len(gdf2)
+    links = coo_matrix((np.ones(len(intersections)), (intersections['tempIOUid_1'], intersections['tempIOUid_2'] + len(gdf1))), shape=(numShapes, numShapes))
+    groups = connected_components(links, directed=False)[1]
+    gdf1['intIndex'] = groups[:len(gdf1)]
+    gdf2['intIndex'] = groups[len(gdf1):]
+    intersections['intIndex'] = intersections['tempIOUid_1'].map(gdf1['intIndex'])
 
-    # Set an index column
-    intersections['intIndex'] = intersections.index
+    # Dissolve intersections by group
+    intersections = intersections[['intIndex', 'geometry']].dissolve(by='intIndex').reset_index()
 
-    # Spatially join intersections to gdf1 and gdf2 saving intIndex
-    gdf1 = gpd.sjoin(gdf1, intersections[['intIndex', 'geometry']], how='left', predicate='intersects')
-    gdf2 = gpd.sjoin(gdf2, intersections[['intIndex', 'geometry']], how='left', predicate='intersects')
-
-    # Drop rows from both where intIndex is NaN
-    gdf1 = gdf1.dropna(subset=['intIndex'])
-    gdf2 = gdf2.dropna(subset=['intIndex'])
-
-    # Drop any columns containing the substring 'index'
-    gdf1 = gdf1.loc[:, ~gdf1.columns.str.contains('index')]
-
-    # Calculate areas and IoU
-    gdf1['areaA'] = gdf1['geometry'].area
-    gdf2['areaB'] = gdf2['geometry'].area
-
-    # Aggregate areas for each intIndex
-    gdf1_agg = gdf1.groupby('intIndex')['areaA'].sum().reset_index()
-    gdf2_agg = gdf2.groupby('intIndex')['areaB'].sum().reset_index()
+    # Calculate the total area of each dataset in each group
+    gdf1_agg = gdf1.groupby('intIndex')['origArea_1'].sum().rename('areaA').reset_index()
+    gdf2_agg = gdf2.groupby('intIndex')['origArea_2'].sum().rename('areaB').reset_index()
 
     # Merge aggregated areas into intersections
     intersections = intersections.merge(gdf1_agg, on='intIndex', how='left')
@@ -299,6 +323,10 @@ def formatDf(df, nativeIdentifier, name, installationYear, capacityMWdc, capacit
     # As a default, if modType is not in the accepted potential module types, set to c-si.
     potentialModTypes = ['mono-c-si', 'multi-c-si', 'c-si', 'cdte', 'cigs', 'a-si', 'thin-film', 'thin-film-other', 'csp']
     df.loc[~df['modType'].isin(potentialModTypes), 'modType'] = 'c-si'
+
+    # Set empty strings to missing. Shapefiles did this when saved, but geopackages keep an empty string, which later scripts would not count as missing.
+    for col in ['name', 'storage', 'storTech', 'grndCvr', 'mount']:
+        df[col] = df[col].astype(object).where(df[col] != '', None)
 
     # Select schema columns
     df = df[['nativeID', 'name', 'instYr', 'capMWDC', 'capMWAC', 'storage', 'storTech', 'storMW', 'storMWh', 'storInstYr', 'area', 'modType', 'grndCvr', 'azimuth', 'tilt', 'mount', 'Source', 'geometry']]
@@ -450,131 +478,123 @@ def copyEIA860ModType(targetDF, targetEIA_ID, targetTechCol, eiaPath,
         return targetDF, eiaAllDF
     return targetDF
 
-# Function to assign mount type to solar panel-rows based on azimuth and panel geometry. Also returns all relevant design parameters for each panel-row. Requires the setting of a length ratio threshold and an area ratio threshold.
-def assignMountType(feature, config):
-    # Estimate azimuth of solar panel-row short edge
-    def getAzimuth(feature):
-        # Get the minimum bounding rectangle (oriented)
-        mbr = feature.geometry.minimum_rotated_rectangle
-        
-        # Get the coordinates of the MBR
-        coords = list(mbr.exterior.coords)
-        
-        # Calculate distances between consecutive vertices to determine lengths of edges
-        edge_lengths = []
-        for i in range(len(coords) - 1):  # last point is a duplicate of the first
-            p1, p2 = coords[i], coords[i + 1]
-            dist = np.sqrt((p2[0] - p1[0])**2 + (p2[1] - p1[1])**2)
-            # Set a tempArea 
-            # panels = panels**2 + (p2[1] - p1[1])**2)
-            edge_lengths.append(dist)
-        
-        # Identify shorter and longer sides
-        short_edge_index = np.argmin(edge_lengths[:2])  # first two edges are enough to find shorter side
-        
-        # Use the shorter edge for azimuth calculation
-        p1, p2 = coords[short_edge_index], coords[short_edge_index + 1]
-        
-        # Calculate the azimuth (angle relative to north, counterclockwise)
-        delta_x = p2[0] - p1[0]
-        delta_y = p2[1] - p1[1]
+# Function to get the mount type, azimuth, length ratio, short edge, and long edge of every panel-row at once (vectorized).
+# geoms: GeoSeries or GeoDataFrame of panel-rows in a projected CRS (m). Returns a DataFrame with the same index and the columns
+# mount, azimuth, lengthRatio, shortEdge, longEdge. Usage:
+#   gdf[['mount', 'azimuth', 'lengthRatio', 'shortEdge', 'longEdge']] = assignMountType(gdf.geometry, config)
+def assignMountType(geoms, config):
+    import shapely
 
-        # Azimuth relative to north (y-axis)
-        angle_radians = np.arctan2(delta_x, delta_y)
-        angle_degrees = np.degrees(angle_radians)
+    # Load the config variables
+    lengthRatioThresh = config['lengthRatioThresh']  # 2.5: if length ratio < 2.5, dual_axis, else single- or fixed-axis
 
-        # Normalize the angle to 0-360 degrees
-        if angle_degrees < 0:
-            angle_degrees += 360
-        if angle_degrees > 360:
-            angle_degrees -= 360
-        
-        # In the northern hemisphere, the a solar panel-row azimuth angle will never be towards the north (270 to 360 and 0 to 90 degrees). Therefore, if the azimuth is between 270 and 360 or 0 and 90, we need to add 180 degrees to the azimuth to get the correct orientation of the panel.
-        # Wrap back to 0-360 so all azimuths fall between 90 and 270 (without the wrap, 270-360 became 450-540, which broke the mount classification below and array medians).
-        if 270 <= angle_degrees <= 360 or 0 <= angle_degrees <= 90:
-            angle_degrees = (angle_degrees + 180) % 360
+    # Get the minimum bounding rectangle (oriented) of every panel-row, and its corners (5 per rectangle, the last repeats the first)
+    geoms = geoms.geometry if isinstance(geoms, gpd.GeoDataFrame) else geoms
+    index = geoms.index
+    mbr = shapely.minimum_rotated_rectangle(np.asarray(geoms.values))
+    rectangle = (shapely.get_type_id(mbr) == 3) & (shapely.get_num_coordinates(mbr) == 5)  # empty or degenerate (line or point) panel-rows have no rectangle
+    coords = np.full((len(geoms), 5, 2), np.nan)
+    coords[rectangle] = shapely.get_coordinates(mbr[rectangle]).reshape(-1, 5, 2)
 
-        return angle_degrees
-    
-    # Get the ratio of the long edge to the short edge of the panel (and the lengths of the short and long edges)
-    def getLengthRatio(feature):
-        # Get the minimum bounding rectangle (oriented)
-        mbr = feature.geometry.minimum_rotated_rectangle
-        
-        # Get the coordinates of the MBR
-        coords = list(mbr.exterior.coords)
-        
-        # Calculate distances between consecutive vertices
-        edge_lengths = []
-        for i in range(len(coords) - 1):  # last point is a duplicate of the first
-            p1, p2 = coords[i], coords[i + 1]
-            dist = np.sqrt((p2[0] - p1[0])**2 + (p2[1] - p1[1])**2)
-            edge_lengths.append(dist)
-        
-        # Sort the edge lengths to identify short and long sides
-        sorted_lengths = sorted(edge_lengths[:2])  # Only need two sides (since rectangle has equal opposite sides)
-        short_edge = sorted_lengths[0]
-        long_edge = sorted_lengths[1]
-        
-        # Calculate the ratio of long edge to short edge
-        length_ratio = long_edge / short_edge
-        return length_ratio, short_edge, long_edge
-    
-    # Run the geteAzimuth function to get the azimuth of each panel row, getLengthRatio function to get the long and short edge ratio, and the and getAreaRatio function to get the panel area to bounding box ratio
-    azimuth = getAzimuth(feature)
-    length_ratio, short_edge, long_edge = getLengthRatio(feature)
+    # Lengths of the first two edges (a rectangle has equal opposite sides, so two edges are enough)
+    deltas = coords[:, 1:3] - coords[:, 0:2]  # (panel-row, edge, x/y)
+    edgeLengths = np.sqrt(np.power(deltas[..., 0], 2) + np.power(deltas[..., 1], 2)) # np.power rounds exactly as the one-row-at-a-time version did (array **2 does not)
 
-    # Assign mount type based on azimuth and area ratio 
-    # Fixed-axis: If the azimuth is within 60 degrees of S, and length ratio is greater than 2.5
-    # Single-axis: If the azimuth is within 30 degrees of E or W (in southward radians), and length ratio is greater than 2.5
-    # Dual-axis: Any azimuth and the length ratio is less than 2.5
-    def classify_mount_type(azimuth, length_ratio):
-        # Load the config from the text file and all required variables
-        lengthRatioThresh = config['lengthRatioThresh']  # If length ratio < 3.0, set to dual_axis or else fixed_axis_diagonal, else single- or fixed-axis
+    # Identify the shorter and longer sides, and the ratio of the long edge to the short edge
+    shortEdgeIndex = np.argmin(np.nan_to_num(edgeLengths), axis=1)  # the first edge if both are equal
+    shortEdge = edgeLengths.min(axis=1)
+    longEdge = edgeLengths.max(axis=1)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        lengthRatio = longEdge / shortEdge
 
-        # Check if azimuth is within 60 degrees to to S (180) -- Should never be north
-        if (abs(azimuth - 180) <= 60):
-            if length_ratio >= lengthRatioThresh:
-                return 'fixed_axis'
-        
-        # Check if azimuth is within 30 degrees of close to E (90) or W (270)
-        elif (abs(azimuth - 90) <= 30 or abs(azimuth - 270) <= 30):
-            if length_ratio >= lengthRatioThresh:
-                return 'single_axis'
-        
-        # Otherwise, classify as dual-axis
-        if length_ratio < lengthRatioThresh: # if area_ratio > areaRatioThresh and length_ratio < lengthRatioThresh:
-            return 'dual_axis'
-        
-        # Default case -- no panel-rows should be missed, but default to fixed-axis
-        return 'fixed_axis'
-    
-    # Classify the mount type
-    mount = classify_mount_type(azimuth, length_ratio)
+    # Azimuth of the shorter edge, relative to north (y-axis), normalized to 0-360 degrees
+    rows = np.arange(len(geoms))
+    deltaX = deltas[rows, shortEdgeIndex, 0]
+    deltaY = deltas[rows, shortEdgeIndex, 1]
+    azimuth = np.degrees(np.arctan2(deltaX, deltaY))
+    azimuth = np.where(azimuth < 0, azimuth + 360, azimuth)
+    azimuth = np.where(azimuth > 360, azimuth - 360, azimuth)
 
-    # Assign mount type based on azimuth, and return the mount type, azimuth, length ratio, short edge, and long edge
-    return mount, azimuth, length_ratio, short_edge, long_edge
+    # In the northern hemisphere, a solar panel-row azimuth will never be towards the north (270 to 360 and 0 to 90 degrees). Therefore, if the
+    # azimuth is between 270 and 360 or 0 and 90, add 180 degrees, wrapping back to 0-360 so all azimuths fall between 90 and 270.
+    north = ((azimuth >= 270) & (azimuth <= 360)) | ((azimuth >= 0) & (azimuth <= 90))
+    azimuth = np.where(north, (azimuth + 180) % 360, azimuth)
+
+    # Assign mount type based on azimuth and length ratio
+    # Dual-axis: Any azimuth and the length ratio is less than lengthRatioThresh
+    # Fixed-axis: If the azimuth is within 60 degrees of S, and the length ratio is at least lengthRatioThresh
+    # Single-axis: If the azimuth is within 30 degrees of E or W, and the length ratio is at least lengthRatioThresh
+    # Default: fixed-axis (no panel-rows should be missed). Panel-rows without a rectangle (empty or degenerate) get no mount type.
+    south = np.abs(azimuth - 180) <= 60
+    eastWest = ~south & ((np.abs(azimuth - 90) <= 30) | (np.abs(azimuth - 270) <= 30))
+    long = lengthRatio >= lengthRatioThresh
+    mount = np.where(south & long, 'fixed_axis',
+            np.where(eastWest & long, 'single_axis',
+            np.where(lengthRatio < lengthRatioThresh, 'dual_axis', 'fixed_axis'))).astype(object)
+    mount[~rectangle] = None
+
+    # Return the mount type, azimuth, length ratio, short edge, and long edge
+    return pd.DataFrame({'mount': mount, 'azimuth': azimuth, 'lengthRatio': lengthRatio, 'shortEdge': shortEdge, 'longEdge': longEdge}, index=index)
 
 # Function to check for and remove erroneous geometries in arrays
-def checkArrayGeometries(arrays, config): 
+def checkArrayGeometries(arrays, config, minPartArea=None):
     # config: dict from load_config(), loaded once by the caller
-    minPanelRowArea = config['minPanelRowArea'] # 15 m2, minimum area for a single panel row from the 1st percentile panel area from Stid et al., 2022
-    
-    # For a collection of reasons, array boundaries may contain erroneous geometries that result in a near-zero area, linestrings, or points. 
-    # To check for and remove these, we'll explode arrays, calculate a temporary area, remove subarrays that are less than a minimum area, then dissolve by tempID.
-    arrays['tempDissolveID'] = (1 + np.arange(len(arrays)))  # Create a temporary ID for dissolving
-    arrays = arrays.explode(index_parts=False)
-    arrays['tempArea'] = arrays['geometry'].area
-    arrays = arrays[(arrays['tempArea'] >= minPanelRowArea) & (arrays['tempArea'] > 0)] # > 0 also removes linestrings and points when minPanelRowArea is 0
-    arrays = arrays.dissolve(by=['tempDissolveID'], as_index=False)
-    arrays = arrays.drop(columns=['tempArea', 'tempDissolveID'])
-    arrays = arrays.reset_index(drop=True)
+    # minPartArea: smallest part of a shape to keep, in m2. Default is minPanelRowArea (15 m2, 1st percentile panel area from Stid et al., 2022).
+    # Set to 0 to only repair shapes (panel-rows, projects, and final arrays), without removing small parts.
+    if minPartArea is None:
+        minPartArea = config['minPanelRowArea']
+
+    # For a collection of reasons, boundaries may be missing, invalid (e.g., an outline that touches or crosses itself), or contain near-zero areas, linestrings, or points.
+    # Shapes that are already valid single polygons are not changed.
+    arrays = arrays.copy().reset_index(drop=True)
+    geoms = np.array(arrays.geometry.values, dtype=object)
+
+    # Geopackages save every shape as a multipolygon if any shape is one. Set multipolygons with one part back to polygons.
+    onePart = (shapely.get_type_id(geoms) == 6) & (shapely.get_num_geometries(geoms) == 1)
+    geoms[onePart] = shapely.get_geometry(geoms[onePart], 0)
+
+    # Repair invalid shapes
+    invalid = ~shapely.is_valid(geoms) & ~shapely.is_missing(geoms)
+    geoms[invalid] = shapely.make_valid(geoms[invalid])
+
+    # Break all other shapes into parts, keep polygons at or above the minimum area, and put each shape back together
+    mixed = np.flatnonzero((shapely.get_type_id(geoms) != 3) & ~shapely.is_missing(geoms))
+    if len(mixed) > 0:
+        parts = gpd.GeoSeries(geoms[mixed], index=mixed, crs=arrays.crs).explode(index_parts=False)
+        parts = parts.explode(index_parts=False) # a repaired shape can be a collection that contains multipolygons
+        parts = parts[(parts.geom_type == 'Polygon') & (parts.area >= minPartArea) & (parts.area > 0)]
+        geoms[mixed] = None
+        for k, group in parts.groupby(level=0):
+            geoms[k] = shapely.make_valid(shapely.union_all(group.values))
+    arrays[arrays.geometry.name] = gpd.GeoSeries(geoms, index=arrays.index, crs=arrays.crs)
+
+    # Remove shapes with nothing left, then confirm that every shape is a valid polygon
+    area = arrays.geometry.area
+    arrays = arrays[(area >= minPartArea) & (area > 0)].reset_index(drop=True)
+    if not (arrays.is_valid & arrays.geom_type.isin(['Polygon', 'MultiPolygon'])).all():
+        raise ValueError('checkArrayGeometries could not repair every shape.')
     return arrays
 
 # Function to create an array from a set of panel rows based on the distance between them
 # Array membership uses the original round buffer-dissolve-unbuffer (BDU), so arrays are identical to prior GM-SEUS versions.
 # Array outlines use a mitre BDU within each array, which keeps square corners and far fewer vertices than round joins.
+# When dissolveID is an array ID (and explodeGroups is False), each array is built only from its own panel rows, so batches of array IDs
+# are built at the same time on config['nThreads'] threads. The result is identical to building them one at a time.
 def createArrayFromPanels(panelsGDF, buffDist, dissolveID, config, areaID='area', getArrayStats=True, explodeGroups=False):
+
+    # Build batches of arrays at the same time if config allows it and the arrays are grouped by an array ID (a batch can never split an array).
+    # Batches are cut from the sorted IDs, so the arrays come back in the same order (by dissolveID) as when built one at a time.
+    nThreads = int(config.get('nThreads', 1))
+    if nThreads > 1 and dissolveID not in (None, '') and not explodeGroups and panelsGDF[dissolveID].nunique() > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        batchConfig = {**config, 'nThreads': 1} # each batch runs one at a time
+        ids = np.sort(panelsGDF[dissolveID].dropna().unique())
+        batches = [batch for batch in np.array_split(ids, min(len(ids), nThreads * 4)) if len(batch)] # several batches per thread keeps every thread busy
+        def buildBatch(batchIDs):
+            return createArrayFromPanels(panelsGDF[panelsGDF[dissolveID].isin(batchIDs)], buffDist, dissolveID, batchConfig, areaID, getArrayStats, explodeGroups)
+        with ThreadPoolExecutor(nThreads) as pool:
+            arrays = pd.concat(list(pool.map(buildBatch, batches)), ignore_index=True)
+        return gpd.GeoDataFrame(arrays, geometry='geometry', crs=panelsGDF.crs)
 
     # Create a copy of the panels GeoDataFrame to avoid modifying the original
     panels = panelsGDF.copy().reset_index(drop=True)
@@ -621,6 +641,9 @@ def createArrayFromPanels(panelsGDF, buffDist, dissolveID, config, areaID='area'
     arrays = arrays.dissolve(by='tempArrayID', as_index=False)
     arrays['geometry'] = arrays.buffer(buffDist * -1, join_style='mitre', mitre_limit=10.0)
 
+    # Repair outlines that the mitre unbuffer left self-intersecting (rare; GEOS cannot union them with the panels). Valid outlines are unchanged.
+    arrays['geometry'] = arrays.make_valid()
+
     # Union the panels back into their array so no panel is clipped by the mitre unbuffer. An array that the mitre unbuffer splits at a corner stays one (multipart) array.
     panelUnion = grouped.dissolve(by='tempArrayID')['geometry']
     arrays['geometry'] = [g.union(panelUnion.loc[k]) for k, g in zip(arrays['tempArrayID'], arrays.geometry)]
@@ -656,8 +679,8 @@ def createProjectsFromArrays(arraysGDF, config, buffDist=None, projectBuff=(3, 7
     '''
     Requires the following code before the function is run: 
     # Flag arrays delineated from panel-rows (manually by Source, or by our approach with newBound = 1); only their projects are buffered
-    panelBoundariesSources = config['panelBoundariesSources']
-    gmseus_arrays['panelBound'] = (gmseus_arrays['newBound'] == 1) | gmseus_arrays['Source'].isin(panelBoundariesSources)
+    arrayBoundariesSources = config['arrayBoundariesSources']
+    gmseus_arrays['panelBound'] = (gmseus_arrays['newBound'] == 1) | gmseus_arrays['Source'].isin(arrayBoundariesSources)
     '''
 
     import shapely
@@ -689,25 +712,94 @@ def createProjectsFromArrays(arraysGDF, config, buffDist=None, projectBuff=(3, 7
     hits = hits[hits.index < hits['index_right']]
     if not hits.empty:
         geoms = projects.geometry.values.copy()
-        overlap = unary_union(shapely.intersection(geoms[hits.index], geoms[hits['index_right']]))
-        near = overlap.buffer(utility + 1)
-        ids = np.unique(np.r_[hits.index, hits['index_right']])
-        xy = [shapely.get_coordinates(shapely.segmentize(arrayOutline[k].boundary.intersection(near), 5.0)) for k in ids]
+        left, right = hits.index.values, hits['index_right'].values
+        pairOverlap = np.asarray(shapely.intersection(geoms[left], geoms[right]))
+        near = shapely.get_parts(unary_union(pairOverlap).buffer(utility + 1))
+        ids = np.unique(np.r_[left, right])
+
+        # Points along each outline near an overlap. Only the nearby areas are used for each outline, which is much faster than all of them at once.
+        nearTree = shapely.STRtree(near)
+        def getOutlinePoints(k):
+            boundary = arrayOutline[k].boundary
+            nearby = shapely.multipolygons(near[nearTree.query(boundary, predicate='intersects')])
+            return shapely.get_coordinates(shapely.segmentize(boundary.intersection(nearby), 5.0))
+        xy = [getOutlinePoints(k) for k in ids]
         owner = np.repeat(ids, [len(c) for c in xy])
         xy, first = np.unique(np.concatenate(xy).round(3), axis=0, return_index=True)  # Voronoi needs distinct points
-        cells = np.array(shapely.voronoi_polygons(shapely.multipoints(xy), extend_to=near, ordered=True).geoms)
-        for k in ids:
-            geoms[k] = geoms[k].difference(overlap.difference(unary_union(cells[owner[first] == k])))
+        cells = np.array(shapely.voronoi_polygons(shapely.multipoints(xy), extend_to=shapely.box(*shapely.total_bounds(near)), ordered=True).geoms)
+        cellsOf = pd.Series(np.arange(len(cells))).groupby(owner[first]).indices
+        pairsOf = pd.Series(np.r_[np.arange(len(left)), np.arange(len(left))]).groupby(np.r_[left, right])
+        for k, rows in pairsOf:
+            geoms[k] = geoms[k].difference(unary_union(pairOverlap[rows.values]).difference(unary_union(cells[cellsOf.get(k, [])])))
         projects['geometry'] = geoms
 
-    # Remove erroneous geometries (e.g., linestrings) the mitre outline and union can create
-    projects = checkArrayGeometries(projects, config)
+    # Remove erroneous geometries (e.g., linestrings) the mitre outline and union can create. If nothing is left of a project
+    # (e.g., its array is covered by another array), use the array outline, so there is always one project polygon per array.
+    checked = checkArrayGeometries(projects.assign(rid=projects.index), config).set_index('rid').geometry.reindex(projects.index)
+    projects['geometry'] = np.where(checked.isna(), arrayOutline, checked.values)
 
     # Same rows and attributes as the input, with the project polygon as geometry and its area in m2
     out = arraysGDF.copy()
     out[out.geometry.name] = projects.geometry.values
     out['totProjArea'] = out.geometry.area.round(2)
     return out
+
+# Function to get the distinctive words of a project name, so the same site matches across sources (e.g., 'Northfield Solar (CSG)' and 'Northfield Solar CSG').
+# Numbers and letters are kept, since they separate neighboring projects (e.g., 'Pleinmont Solar 1' and 'Pleinmont Solar 2').
+def getSiteWords(name):
+    genericWords = {'solar', 'farm', 'project', 'plant', 'park', 'power', 'energy', 'center', 'facility', 'station', 'array', 'field', 'llc', 'inc', 'lp', 'co', 'corp', 'company', 'csg',
+                    'community', 'garden', 'pv', 'photovoltaic', 'hybrid', 'rooftop', 'storage', 'ng', 'the', 'and', 'of', 'at', 'a'}
+    if pd.isna(name) or str(name).lower() in ('', 'none', 'unknown', 'nan', '-9999'):
+        return frozenset()
+    return frozenset(''.join(c if c.isalnum() else ' ' for c in str(name).lower()).split()) - genericWords
+
+# Function to join projects from different sources that are the same site: the same name, within maxDist of each other. The same site is otherwise listed twice,
+# and its reported capacity (which is for the whole site) is counted twice.
+def joinSameNameProjects(arrays, projectCol, boundarySources, maxDist=1000):
+    '''
+    arrays: GeoDataFrame of arrays with projectCol, name, Source, capMWDC, and capMWAC (-9999 where missing)
+    projectCol: column of the temporary project ID
+    boundarySources: sources with project boundaries. Two of these projects are never joined to each other.
+    maxDist: largest distance (m) between projects of the same site
+
+    Only projects with a reported capacity are joined. Names are compared with getSiteWords. Returns the arrays with projectCol updated.
+    '''
+    arrays = arrays.copy()
+
+    # Get one row per project: whether it has a reported capacity, whether it has a project boundary, and the name of its largest named array
+    df = arrays[[projectCol, 'name', 'geometry']].copy()
+    df['reported'] = (arrays[['capMWDC', 'capMWAC']] > 0).any(axis=1)
+    df['bounded'] = arrays['Source'].isin(boundarySources)
+    df['area'] = df.geometry.area
+    df['words'] = df['name'].map(getSiteWords)
+    projects = df[[projectCol, 'reported', 'bounded', 'geometry']].dissolve(projectCol, aggfunc='any')
+    words = df[df['words'].map(len) > 0].sort_values('area', ascending=False, kind='stable').drop_duplicates(projectCol).set_index(projectCol)['words']
+    projects['words'] = [words.get(i, frozenset()) for i in projects.index]
+    projects = projects.reset_index()
+
+    # Get pairs of projects with the same name. A name with only a number or a single letter left (e.g., 'Solar 1') is not compared.
+    hasName = projects['words'].map(lambda siteWords: any(len(word) > 1 and not any(c.isdigit() for c in word) for word in siteWords))
+    named = projects[projects['reported'] & hasName]
+    pairs = gpd.sjoin(named[['geometry']], named[['geometry']], predicate='dwithin', distance=maxDist)
+    matches = []
+    for i, j in zip(pairs.index, pairs['index_right']):
+        if i < j and projects.at[i, 'words'] == projects.at[j, 'words']:
+            matches.append((projects.geometry[i].distance(projects.geometry[j]), i, j))
+
+    # Join pairs from nearest to farthest, unless both sites already include a project with a boundary
+    site, siteBounded = np.arange(len(projects)), projects['bounded'].to_numpy(dtype=bool, copy=True)
+    for _, i, j in sorted(matches):
+        i, j = site[i], site[j]
+        if i != j and not (siteBounded[i] and siteBounded[j]):
+            siteBounded[i] |= siteBounded[j]
+            site[site == j] = i
+    projects['site'] = site
+
+    # Give every project the ID of its site: the project with a boundary if there is one, else the first
+    siteIDs = projects.sort_values('bounded', ascending=False, kind='stable').groupby('site')[projectCol].first()
+    arrays[projectCol] = arrays[projectCol].map(projects.set_index(projectCol)['site'].map(siteIDs)).astype(int)
+    print('Number of projects joined to a project of the same name from another source:', len(projects) - projects['site'].nunique())
+    return arrays
 
 # Define a function that groups solar panels by mount type and proximity
 def groupArrayByVariableAndProximity(gdf, buffer_distance, variable):
@@ -750,8 +842,14 @@ def dropSelfOverlapGDF(gdf: gpd.GeoDataFrame, unbuffer_m: float = 1.0) -> gpd.Ge
     if gdf.crs is None or gdf.crs.is_geographic:
         raise ValueError("dropSelfOverlapGDF expects a projected CRS in meters. Reproject first (e.g., to EPSG:5070).")
 
-    # Create a copy of the gdf with a temporary ID column
-    base = gdf.copy()
+    # Drop exact duplicates first, keeping the first. Shapes narrower than unbuffer_m * 2 (e.g., narrow panel-rows) disappear in the unbuffer step below, so their duplicates are only caught here.
+    # Multipolygons with one part are compared as polygons, since geopackages can save the same shape as either.
+    geoms = np.array(gdf.geometry.values, dtype=object)
+    onePart = (shapely.get_type_id(geoms) == 6) & (shapely.get_num_geometries(geoms) == 1)
+    geoms[onePart] = shapely.get_geometry(geoms[onePart], 0)
+    base = gdf[~pd.Series(shapely.to_wkb(shapely.normalize(geoms)), index=gdf.index).duplicated()].copy()
+
+    # Create a temporary ID column
     base["tempID"] = range(len(base))
 
     # Unbuffer by 1 m (or set unbuffer_m). Fix invalids first to avoid buffer errors.
@@ -1076,8 +1174,8 @@ def getPanels_method(path, config):
 
     # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Explode arrays into panels, remove array with missing panels
 
-    # Remove rows where pnlsPres == "No"
-    solarPanels = solarPanels[solarPanels['pnlsPres'] != 'No']
+    # Keep only rows where pnlsPres == "Yes" (arrays with no panels, "No", or that failed in script3, "Error", have the array outline as geometry)
+    solarPanels = solarPanels[solarPanels['pnlsPres'] == 'Yes']
 
     # Remove rows where pnlNum is 1
     solarPanels = solarPanels[solarPanels['pnlNum'] > 1]
@@ -1113,9 +1211,9 @@ def preferentialSpatialPanelRowFilter(gdfList, config):
             gdfList[i] = gdfList[i].to_crs(toCRS)
 
     # Set desired panel columns prior to merging
-    panelColumns = ['pnlSource', 'nativeID', 'Source', 'area', 'geometry']
+    panelColumns = ['nativeID', 'Source', 'area', 'geometry']
     for i in range(len(gdfList)):
-        gdfList[i] = gdfList[i][panelColumns].copy()
+        gdfList[i] = gdfList[i][panelColumns].reset_index(drop=True)
 
     # Create arrays from panels for each GeoDataFrame
     arrayGdfList = []
@@ -1124,7 +1222,7 @@ def preferentialSpatialPanelRowFilter(gdfList, config):
         arrayGdfList.append(arrayGdf)
 
     # Set source columns WITHIN GDF to compare after preferential spatial filtering
-    # pnlSource = gdf_1 for the first GeoDataFrame in the list, and so on
+    # tmpPnlSource = gdf_1 for the first GeoDataFrame in the list, and so on
     for i in range(len(gdfList)):
         gdfList[i]['tmpPnlSource'] = f'gdf_{i+1}'
     for i in range(len(arrayGdfList)):
@@ -1134,7 +1232,7 @@ def preferentialSpatialPanelRowFilter(gdfList, config):
     prefArrays = preferentialSpatialFilter(arrayGdfList)
 
     # Perform spatial join for each original panel GDF → preferred arrays
-    # Keep only panels whose pnlSource matches pnlArrSource
+    # Keep only panels whose tmpPnlSource matches pnlArrSource
     filteredPanelsList = []
     for i in range(len(gdfList)):
         joined = gpd.sjoin(
@@ -1147,7 +1245,10 @@ def preferentialSpatialPanelRowFilter(gdfList, config):
         # Keep only rows where the panel's source matches the chosen array source
         keep = joined[joined['tmpPnlSource'] == joined['pnlArrSource']].copy()
 
-        # Drop sjoin artifacts and pnlArrSource (optionally keep pnlSource)
+        # Keep each panel-row once (the join repeats a panel-row that touches more than one array)
+        keep = keep[~keep.index.duplicated()]
+
+        # Drop sjoin artifacts and the temporary source columns
         keep = keep.drop(columns=['index_right', 'tmpPnlSource', 'pnlArrSource'], errors='ignore')
 
         filteredPanelsList.append(keep)
@@ -1161,108 +1262,63 @@ def preferentialSpatialPanelRowFilter(gdfList, config):
     mergedPanels['panelID'] = range(1, len(mergedPanels) + 1)
     return mergedPanels
 
-# Create a function to calculate the inter-row spacing for each panel in the same array in the direction of the azimuth (for fixed-axis and single-axis arrays) and any direction (for dual-axis arrays)
+# Create a function to calculate the inter-row spacing of each panel-row: the horizontal gap between its edge and the facing edge of the nearest row in the same array.
+# Row width + row spacing is the pitch (the distance from one row to the next).
+# Fixed- and single-axis: three lines are drawn straight across each row, and only parallel rows that a line reaches are considered. Rows in the same line (end to end) are not reached.
+# Dual-axis: the nearest row in any direction.
+# Rows without another row within panelArrayBuff * 2 (20 m) are NaN.
 def calculateRowSpacing(gdf, config):
     # config: dict from load_config(), loaded once by the caller
-    panelArrayBuff = config['panelArrayBuff']  # Buffer distance between panels and arrays in meters
-    
-    # Set columns
-    azimuth_col = 'rowAzimuth'
-    row_mount_col = 'rowMount'
-    group_col = 'arrayID'
-    geometry_col = 'geometry'
-    panel_col = 'panelID'
+    maxSpacing = config['panelArrayBuff'] * 2 # rows further apart than this are not in the same array
+    minParallel = np.cos(np.radians(15))      # rows within 15 degrees of each other are parallel
+    linePositions = [-0.35, 0, 0.35]          # where the lines cross the row, as a proportion of its length from the center
+    chunkSize = 200000                        # rows processed at once, to limit memory
 
-    # Initialize with NaN for no results
-    gdf.loc[:, 'rowSpace'] = np.nan
+    # Order by array
+    gdf = gdf.sort_values('arrayID')
+    rows, arrayIDs, isDual = gdf.geometry.values, gdf['arrayID'].to_numpy(), (gdf['rowMount'] == 'dual_axis').to_numpy()
 
-    # For the sake of printing progress, order gdf by increasing arrayID
-    gdf = gdf.sort_values(group_col)
+    # Get the center, length, width, and direction of the long edge of each row, from its minimum rotated rectangle (erroneous rows without an area stay NaN)
+    rectangles = shapely.minimum_rotated_rectangle(rows)
+    valid = (shapely.get_type_id(rectangles) == 3) & (shapely.get_num_coordinates(rectangles) == 5)
+    corners = np.full((len(gdf), 5, 2), np.nan)
+    corners[valid] = shapely.get_coordinates(rectangles[valid]).reshape(-1, 5, 2)
+    edge1, edge2 = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 1]
+    length1, length2 = np.hypot(edge1[:, 0], edge1[:, 1]), np.hypot(edge2[:, 0], edge2[:, 1])
+    length, width = np.maximum(length1, length2), np.minimum(length1, length2)
+    along = np.where((length1 >= length2)[:, None], edge1, edge2) / length[:, None]
+    across = np.column_stack([-along[:, 1], along[:, 0]])
+    center = corners[:, :4].mean(axis=1)
 
-    # Define a function to filter candidates based on azimuth direction
-    def filter_candidates(base_azimuth, candidate_azimuths, row_mount):
-        # Filter candidates based on azimuth direction.
-        if row_mount in ['fixed_axis', 'single_axis']:
-            # Define the valid azimuth directions (forward and backward vectors)
-            forward_azimuth = base_azimuth % 360
-            backward_azimuth = (base_azimuth + 180) % 360
+    # For each row, keep the smallest gap to another row in the same array. Rows that touch or overlap are not separate rows, so gaps of 0 are ignored.
+    tree = shapely.STRtree(rows)
+    spacing = np.full(len(gdf), np.inf)
+    def keepSmallest(row, other):
+        sameArray = (row != other) & (arrayIDs[row] == arrayIDs[other])
+        row, other = row[sameArray], other[sameArray]
+        gap = shapely.distance(rows[row], rows[other])
+        np.minimum.at(spacing, row[gap > 0], gap[gap > 0])
 
-            # Allow some tolerance for alignment (e.g., ±15 degrees)
-            tolerance = 15
-            valid = (
-                (np.abs(candidate_azimuths - forward_azimuth) <= tolerance) |
-                (np.abs(candidate_azimuths - backward_azimuth) <= tolerance)
-            )
-            return valid
-        # For dual_axis, allow all candidates
-        return np.full(len(candidate_azimuths), True)
+    for start in range(0, len(gdf), chunkSize):
+        chunk = np.arange(start, min(start + chunkSize, len(gdf)))
 
-    # Iterate over each array
-    for arrayID, group in gdf.groupby(group_col):
-        # Because this is an intensive operation, print progress as a percentage. Only print every 1%, based on group_col as a proportion of the number of unique ids in group_col.
-        uniqueIDs = gdf[group_col].nunique()
-        currentID = arrayID
-        if uniqueIDs > 0 and (uniqueIDs // 20) > 0:
-            if currentID % (uniqueIDs // 20) == 0:
-                print(f'{currentID} of {uniqueIDs} ({100 * currentID / uniqueIDs:.0f}%) in progress')
-                pass
-        else:
-            print('Not enough groups to print progress. Will complete shortly.')
-        
-        # Skip groups with only one polygon
-        if len(group) < 2:
-            continue  # Skip groups with only one polygon
-        group = group.copy()  # Copy for memory safety
+        # Fixed- and single-axis: rows that are parallel, and reached by a line across the row
+        fixedOrSingle = chunk[valid[chunk] & ~isDual[chunk]]
+        for position in linePositions:
+            middle = center[fixedOrSingle] + along[fixedOrSingle] * (length[fixedOrSingle] * position)[:, None]
+            reach = across[fixedOrSingle] * (width[fixedOrSingle] / 2 + maxSpacing)[:, None]
+            row, other = tree.query(shapely.linestrings(np.stack([middle - reach, middle + reach], axis=1)), predicate='intersects')
+            row = fixedOrSingle[row]
+            parallel = np.abs((along[row] * along[other]).sum(axis=1)) >= minParallel
+            keepSmallest(row[parallel], other[parallel])
 
-        # Build a spatial index for the current group
-        spatial_index = group.sindex
+        # Dual-axis: rows in any direction
+        dual = chunk[isDual[chunk]]
+        row, other = tree.query(rows[dual], predicate='dwithin', distance=maxSpacing)
+        keepSmallest(dual[row], other)
 
-        results = []
-        for idx, row in group.iterrows():
-            base_geom = row[geometry_col]
-            base_azimuth = row[azimuth_col]
-            row_mount = row[row_mount_col]
-
-            # Calculate distances to all other geometries in the group within panelArrayBuff * 2 + 1 (21m, just to be sure we capture an panel from the buffer-dissolve-erode method). 
-            base_geom_buffered = base_geom.buffer(panelArrayBuff * 2 + 1)
-
-            # Query the spatial index for geometries within the buffer
-            possible_matches_index = list(spatial_index.intersection(base_geom_buffered.bounds))
-            possible_matches = group.iloc[possible_matches_index]
-
-            # Exclude the current geometry (self-match)
-            candidates = possible_matches[possible_matches.index != idx]
-
-            # Further refine candidates by checking if they fall within the buffered area
-            candidates = candidates[candidates[geometry_col].intersects(base_geom_buffered)]
-
-            # Filter candidates by azimuth direction (valid)
-            if not candidates.empty:
-                # Get the valid candidates
-                valid = filter_candidates(base_azimuth, candidates[azimuth_col], row_mount)
-                valid_candidates = candidates[valid].copy() # Copy for memory safety
-                valid_candidates['distance_to_base'] = valid_candidates[geometry_col].apply(base_geom.distance)
-
-                # Calculate distances to valid candidates
-                if not valid_candidates.empty:
-                    # Use a list comprehension to calculate distances and ensure numeric output
-                    distances = [base_geom.distance(candidate_geom) for candidate_geom in valid_candidates[geometry_col]]
-                    valid_candidates = valid_candidates.copy()  # Avoid SettingWithCopyWarning
-                    valid_candidates['distance_to_base'] = distances
-
-                    # Ensure removed self interseciton and set distance max to panelArrayBuff*2 (20m). If distance to base is greater, set to 20. Copy for memory safety.
-                    valid_candidates = valid_candidates[valid_candidates['distance_to_base'] > 0]
-                    valid_candidates['distance_to_base'] = valid_candidates['distance_to_base'].apply(lambda x: panelArrayBuff * 2 if x > panelArrayBuff * 2 else x)
-
-                    # Get the minimum distance among valid candidates
-                    if not valid_candidates.empty:
-                        min_distance = valid_candidates['distance_to_base'].min()
-                        results.append((idx, min_distance))
-
-        # Update distances in the original GeoDataFrame
-        for idx, min_distance in results:
-            gdf.loc[idx, 'rowSpace'] = min_distance
-
+    # Rows without a neighbor are NaN
+    gdf['rowSpace'] = np.where(np.isinf(spacing) | (spacing > maxSpacing), np.nan, spacing)
     return gdf
 
 # Get array mount type from the majority class, or create a mixed class if no majority. Result is fixed_axis, single_axis, dual_axis, or mixed_[unique_classes] if there is not a 90% majority class.
@@ -1326,8 +1382,8 @@ def spatiallyExtrapolateGCR(df):
         'dual_axis':   (0.2, 0.8),
         'else':        (0.1, 0.8)}
 
-    # Define PV and CSP mod type groups
-    modGroups = {'PV': ['c-si', 'thin-film'], 'CSP': ['csp']}
+    # Define PV and CSP mod type groups. Everything that is not CSP is PV (c-si, all thin-film types, and unknown), so that every array gets an estimate
+    isCSP = {'PV': False, 'CSP': True}
 
     # Get unique mount types
     mountTypes = df['mount'].unique()
@@ -1356,9 +1412,9 @@ def spatiallyExtrapolateGCR(df):
             mountData = df[(df['mount'] == mountType)].reset_index(drop=True)
 
         # Iterate over PV and CSP mod type groups
-        for modGroup, modTypes in modGroups.items():
+        for modGroup, csp in isCSP.items():
             # Filter data for the current mod type group
-            modData = mountData[mountData['modType'].isin(modTypes)]
+            modData = mountData[(mountData['modType'] == 'csp') == csp]
 
             # Separate into withGCR and withoutGCR subsets (with GCR1 and GCR2)
             # withGCR = modData[modData['numRow'] > 0].reset_index(drop=True)
@@ -1366,11 +1422,12 @@ def spatiallyExtrapolateGCR(df):
             withGCR = modData[modData['GCR1'].notna() & modData['GCR2'].notna()].reset_index(drop=True)
             withoutGCR = modData[modData['GCR1'].isna() | modData['GCR2'].isna()].reset_index(drop=True)
 
-            # Use broader mount type dataset if not enough data for this mod group
-            if withGCR.empty: # or withoutGCR.empty:
+            # Train on a broader dataset if there are no GCRs for this mod group: first all arrays of the mount type, then all arrays
+            if withGCR.empty and not withoutGCR.empty:
                 print(f"- Insufficient data for mount: {mountType}, modGroup: {modGroup}. Using broader dataset.")
-                withGCR = mountData[mountData['numRow'] > 0].reset_index(drop=True)
-                withoutGCR = mountData[mountData['numRow'] <= 0].reset_index(drop=True)
+                withGCR = mountData.dropna(subset=['GCR1', 'GCR2'])
+                if withGCR.empty:
+                    withGCR = df.dropna(subset=['GCR1', 'GCR2'])
 
             # Drop rows with missing latitude, longitude, GCR1, or GCR2
             withGCR = withGCR.dropna(subset=['latitude', 'longitude', 'GCR1', 'GCR2'])
@@ -1605,3 +1662,48 @@ def mostCommonLandUse(npArray):
         return lulcNaN
     else:
         return mode[0]
+
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ Google Earth Engine (GEE) request limits
+
+# Function to check if an error is GEE rejecting a request because too many are running (the request itself is fine, and can be sent again)
+def isGeeBusy(error):
+    return any(text in str(error) for text in ['Too Many Requests', 'concurrency limit', 'HttpError 429'])
+
+# Function to get the number of parallel GEE requests to use. Run after ee.Initialize.
+# GEE does not report Restricted Mode directly, but names it when it rejects a request. So, send 10 trivial requests at once: they are all accepted
+# in normal mode (40 allowed), and some are rejected in Restricted Mode. See https://developers.google.com/earth-engine/guides/noncommercial_tiers#restricted_mode
+def getGeeWorkers(config):
+    import ee
+    from concurrent.futures import ThreadPoolExecutor
+    def probe(number):
+        try:
+            ee.Number(number).add(1).getInfo()
+            return ''
+        except Exception as error:
+            return str(error)
+    ee.data.setMaxRetries(0) # see rejections instead of retrying them
+    try:
+        with ThreadPoolExecutor(10) as pool:
+            errors = [error for error in pool.map(probe, range(10)) if error]
+    finally:
+        ee.data.setMaxRetries(5) # GEE default
+    otherErrors = [error for error in errors if not isGeeBusy(error)]
+    if otherErrors:
+        raise RuntimeError(f'GEE check failed: {otherErrors[0]}')
+    restricted = any('Restricted Mode' in error for error in errors)
+    nWorkers = config['geeWorkersRestricted'] if restricted else config['geeWorkers']
+    print(f"GEE project is in {'RESTRICTED' if restricted else 'normal'} mode: using {nWorkers} parallel requests")
+    return nWorkers
+
+# Function to run a GEE request, waiting and sending it again while GEE is too busy to accept it. Any other error is raised.
+def runGeeRequest(request, maxWaitHours=2):
+    import time, random
+    start, wait = time.time(), 5
+    while True:
+        try:
+            return request()
+        except Exception as error:
+            if not isGeeBusy(error) or time.time() - start > maxWaitHours * 3600:
+                raise
+            time.sleep(wait * random.uniform(0.5, 1.5))
+            wait = min(wait * 2, 60)

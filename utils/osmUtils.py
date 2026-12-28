@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 import os
 from shapely.ops import unary_union
+import shapely
 import shapely.wkb as wkblib
 from shapely.geometry import MultiPolygon, Point
 import re
@@ -181,9 +182,32 @@ def loadSolarOSMExtract(extractPath):
     solarGdf = gpd.GeoDataFrame(solarGdf, geometry='geometry', crs='EPSG:4326')
     return solarGdf.set_index(['element', 'id'])
 
-# Define a function to select solar features for a region from the bulk extract (same place boundary and 'intersects' rule as ox.features_from_place)
-def getRegionSolarFromExtract(place, solarGdf):
-    aoiGeom = ox.geocode_to_gdf(place).to_crs('EPSG:4326').geometry.iloc[0]
+# Define a function to get the boundary of a region (state or province) as a polygon in EPSG:4326.
+# A structured query (state, country) is used first, because a free-text query can match a city of the same name
+# (e.g., "Washington, USA" returns Washington, D.C., and "New York, USA" returns New York City). Falls back to the free-text query.
+def getRegionBoundary(regionName, countryName):
+    try:
+        boundary = ox.geocode_to_gdf({'state': regionName, 'country': countryName})
+    except Exception:
+        boundary = ox.geocode_to_gdf(regionName + ', ' + countryName)
+    return boundary.to_crs('EPSG:4326').geometry.iloc[0]
+
+# Define a function to copy array columns onto panels with a spatial join, keeping one array per panel.
+# A panel that touches more than one array is assigned only to the array it overlaps most (otherwise it would be repeated once per array).
+def joinPanelsToArrays(panels, arrays, cols):
+    arrays = arrays.reset_index(drop=True)
+    joined = gpd.sjoin(panels, arrays[cols + ['geometry']], how='left', predicate='intersects')
+    multi = joined.index.duplicated(keep=False)
+    joined['overlap'] = 0.0
+    if multi.any():
+        arrayGeoms = arrays.geometry.values[joined.loc[multi, 'index_right'].astype(int).values]
+        joined.loc[multi, 'overlap'] = shapely.area(shapely.intersection(joined.loc[multi].geometry.values, arrayGeoms))
+    joined = joined.sort_values('overlap', ascending=False, kind='stable')
+    joined = joined[~joined.index.duplicated(keep='first')].sort_index()
+    return joined.drop(columns=['index_right', 'overlap'])
+
+# Define a function to select solar features for a region from the bulk extract (same 'intersects' rule as ox.features_from_polygon)
+def getRegionSolarFromExtract(aoiGeom, solarGdf):
     candidates = solarGdf.iloc[solarGdf.sindex.query(aoiGeom, predicate='intersects')]
     return candidates.dropna(axis=1, how='all')  # Drop tag columns unused in this region, as osmnx would
 
@@ -266,8 +290,8 @@ def getSolarOSMData(regionName, countryName, config, method='api', osmSolar=None
     toCRS = config['to_crs']  # EPSG:6350 NAD83 (2011)
     toCRS = f'EPSG:{toCRS}'
 
-    # Define your area of interest (e.g., 'Newfoundland and Labrador, Canada' or 'Michigan, USA')
-    place = regionName + ', ' + countryName 
+    # Define your area of interest (e.g., 'Newfoundland and Labrador', 'Canada' or 'Michigan', 'USA') as the region's boundary polygon
+    aoiGeom = getRegionBoundary(regionName, countryName)
 
     # Define grouped tag for solar panels and arrays (NOTE: We will still have to filter out the arrays from panels)
     solarTags = solarTagFilter
@@ -278,7 +302,7 @@ def getSolarOSMData(regionName, countryName, config, method='api', osmSolar=None
         try:
             # Try retrieving solar data
             print(f"{regionName}: Attempting to retrieve solar data...")
-            solarData = ox.features_from_place(place, tags=solarTags)
+            solarData = ox.features_from_polygon(aoiGeom, tags=solarTags)
         except InsufficientResponseError:
             print(f"No solar data found for {regionName}.")
             solarData = gpd.GeoDataFrame(geometry=[], crs=toCRS)
@@ -289,7 +313,7 @@ def getSolarOSMData(regionName, countryName, config, method='api', osmSolar=None
         if isinstance(osmSolar, (str, os.PathLike)):
             osmSolar = loadSolarOSMExtract(osmSolar)
         print(f"{regionName}: Selecting solar data from bulk PBF extract...")
-        solarData = getRegionSolarFromExtract(place, osmSolar)
+        solarData = getRegionSolarFromExtract(aoiGeom, osmSolar)
         if solarData.empty:
             print(f"No solar data found for {regionName}.")
             solarData = gpd.GeoDataFrame(geometry=[], crs=toCRS)
@@ -595,8 +619,8 @@ def processSolarOSMData(regionName, countryName, wd, config, method='api', osmSo
     # ~~~~~~~~~~~~~~~~~~ Get New Array Boudaries From Panel Data
 
         # Get the mount type for each panel based on the geometry. assignMountType returns multiple columns, so only return the mount column.
-        panelData['mount'] = panelData.apply(gu.assignMountType, axis=1, args=(config,)).apply(lambda x: x[0]) # panelData['mount'] = panelData.apply(assignMountType, axis=1)
-        # panelData[['mount', 'azimuth', 'length_ratio', 'short_edge', 'long_edge']] = panelData.apply(gu.assignMountType, axis=1, result_type='expand', args=(config,))
+        panelData['mount'] = gu.assignMountType(panelData.geometry, config)['mount']
+        # panelData[['mount', 'azimuth', 'length_ratio', 'short_edge', 'long_edge']] = gu.assignMountType(panelData.geometry, config).values
         # panelData = panelData.drop(columns=['azimuth', 'length_ratio', 'short_edge', 'long_edge'])
 
         # Create arrays from adjacent panel-rows
@@ -618,8 +642,8 @@ def processSolarOSMData(regionName, countryName, wd, config, method='api', osmSo
         # Save the number of panels in each array based number of intersecting panels
         arrayFromPanelData['pnlNum'] = arrayFromPanelData['geometry'].apply(lambda x: len(panelData[panelData.intersects(x)]))
 
-        # Assign each panel the correspondingtotal panel num in array by spatial join.
-        panelData = gpd.sjoin(panelData, arrayFromPanelData[['pnlNum', 'geometry']], how='left', predicate='intersects').drop(columns='index_right')
+        # Assign each panel the corresponding total panel num in array by spatial join (one array per panel)
+        panelData = joinPanelsToArrays(panelData, arrayFromPanelData, ['pnlNum'])
 
         # Remove arrays and panels that do not meet the minimum number of panels in an array
         arrayFromPanelData = arrayFromPanelData[arrayFromPanelData['pnlNum'] >= minNumPanelRows]
@@ -767,7 +791,7 @@ def processSolarOSMData(regionName, countryName, wd, config, method='api', osmSo
 
     # Assign each panel the corresponding arrayID by spatial join. Only if panelData is not empty and arrayData is not empty
     if not panelData.empty and not arrayData.empty:
-        panelData = gpd.sjoin(panelData, arrayData[['arrayID', 'geometry']], how='left', predicate='intersects').drop(columns='index_right')
+        panelData = joinPanelsToArrays(panelData, arrayData, ['arrayID']) # one array per panel
 
     # If dataframes are empty, ignore, otherwise save the data to a shapefile in the OSM download folder for the region
     if panelData is not None and not panelData.empty:
@@ -846,7 +870,7 @@ def getInverterOSMData(regionName, countryName, config, method='api', osmInverte
     # osmInverters: (method='pbf' only) path to the inverter extract GeoPackage, or the gdf already loaded with loadSolarOSMExtract()
     # arrays: OSM solar arrays (any CRS, needs 'nativeID'); bufferDist: distance (m, in to_crs units) for nearArray
     toCRS = f"EPSG:{config['to_crs']}"
-    place = regionName + ', ' + countryName
+    aoiGeom = getRegionBoundary(regionName, countryName)
 
     # Retrieve inverter features (both methods return a MultiIndex (element, id) gdf with one column per tag)
     emptyGdf = gpd.GeoDataFrame(geometry=[], crs=toCRS)
@@ -856,7 +880,7 @@ def getInverterOSMData(regionName, countryName, config, method='api', osmInverte
             osmnxTags.setdefault(k, []).append(v)
         try:
             print(f"{regionName}: Attempting to retrieve inverter data...")
-            inv = ox.features_from_place(place, tags=osmnxTags)
+            inv = ox.features_from_polygon(aoiGeom, tags=osmnxTags)
         except InsufficientResponseError:
             inv = emptyGdf
     elif method == 'pbf':
@@ -865,7 +889,7 @@ def getInverterOSMData(regionName, countryName, config, method='api', osmInverte
         if isinstance(osmInverters, (str, os.PathLike)):
             osmInverters = loadSolarOSMExtract(osmInverters)  # same file structure as the solar extract
         print(f"{regionName}: Selecting inverter data from bulk PBF extract...")
-        inv = getRegionSolarFromExtract(place, osmInverters)
+        inv = getRegionSolarFromExtract(aoiGeom, osmInverters)
     else:
         raise ValueError(f"Unknown method '{method}'. Use 'api' or 'pbf'.")
     if inv.empty:
