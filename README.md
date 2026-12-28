@@ -1,5 +1,5 @@
 <p align="center">
-    <img width="1008" src = "https://github.com/stidjaco/GMSEUS/blob/main/images/GMSEUS_logo_v2_0.png">
+    <img alt="GM-SEUS 2026: Ground-Mounted Solar Energy in the United States" width="1008" src = "images/GMSEUS_logo_v3_0.png">
  </p>
 
 # A harmonized dataset of ground-mounted solar energy in the US with enhanced metadata
