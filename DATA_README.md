@@ -16,7 +16,7 @@ This is the 2026 release of GM-SEUS (version 3.0). All input datasets are up-to-
 * Installation year is now consistent within a project: a reported year takes precedence over an estimated year, and arrays without a reported year take the year of their project
 * CdTe module efficiency is now taken from First Solar module datasheets by installation year
 * Panel-row extraction now uses the most recent NAIP imagery (through November 2025) from the Microsoft Planetary Computer, adding 3,083,007 new panel-rows (575 km<sup>2</sup>) across 11,865 arrays
-* Added new source datasets: RISESC, PanelSeg, WestUS, and SATLAS, and new panel-rows and array boundaries from GM-SEUS manual digitization (see **Downloaded Data Files**)
+* Added new source datasets: PanelSeg, WestUS, and SATLAS, and new panel-rows and array boundaries from GM-SEUS manual digitization (see **Downloaded Data Files**)
 * Added a commission error dataset as an exclusionary resource, alongside rooftop arrays
 * Reorganized the data repository (see hierarchy below). Spatial files are provided as geopackages, and attributes as comma separated values. Shapefiles are no longer provided, and file names no longer include the release year
 
@@ -48,9 +48,12 @@ GMSEUS/
 │       ├── GMSEUS_PanelRows_v3_0.csv
 │       └── GMSEUS_Inverters_v3_0.csv
 └── Docs/
-    ├── README.md
-    ├── (data dictionary)
-    └── CHANGELOG.md
+    ├── DATA_README.md
+    ├── CHANGELOG.md
+    ├── GMSEUS_DigGeoref_WorkflowDoc_v2_0.pdf
+    ├── Panel_Row_Digitization_Notes.csv
+    ├── Solar_Array_Digitization_Notes.csv
+    └── sourceDataLicenses.xlsx
 ```
 
 The four core datasets are nested: each inverter and each array belongs to one project (**projectID**), and each panel-row belongs to one array (**arrayID**).
@@ -72,8 +75,16 @@ Exclusion datasets are non-exhaustive, and are intended as exclusionary resource
 * **GMSEUS_RooftopArrays_v3_0**: Arrays from input source datasets reported or determined to be rooftop arrays by intersection with OpenBuildingMap building footprints (EPSG:6350), geopackage
 * **GMSEUS_CommissionErrorArrays_v3_0**: Array boundaries from input source datasets or prior GM-SEUS versions determined not to be ground-mounted solar arrays (e.g., greenhouses, roads), compiled from manual verification (EPSG:6350), geopackage
 
+### Docs
+* **DATA_README**: This file, describing the files and attributes in the data repository, md
+* **CHANGELOG**: Technical updates in each version of GM-SEUS, md
+* **GMSEUS_DigGeoref_WorkflowDoc_v2_0**: Detailed workflow documentation for digitizing new solar panel-rows and arrays and georeferencing solar array metadata, pdf
+* **Panel_Row_Digitization_Notes**: Metadata and contextual information compiled during panel-row digitization, csv
+* **Solar_Array_Digitization_Notes**: Metadata and contextual information compiled during solar array digitization and metadata georeferencing, csv
+* **sourceDataLicenses**: Input spatial dataset licensing information, documentation, and GM-SEUS compliance, xlsx
+
 ### Products not updated in this version
-The NAIP training dataset (`NAIPtrainRF`), random forest classifier (`NAIPclassifyRF`), labeled images for deep learning (`LabeledImages`), and digitization workflow documentation have not been updated beyond earlier versions, and remain available in the [v2.1 data repository](https://doi.org/10.5281/zenodo.14827818).
+The labeled images for deep learning (`LabeledImages`) are **not included in v3.0**. They are only available in the [v2.1 data repository](https://doi.org/10.5281/zenodo.21445384), and will be shared again once they are updated. The NAIP training dataset (`NAIPtrainRF`) and random forest classifier (`NAIPclassifyRF`) have also not been updated, and are only available in the v2.1 data repository. The digitization workflow documentation has not been updated since v2.0, and is included in `Docs/`.
 
 ## Attribute Fields
 Missing numeric values are `-9999`, and missing categorical values are `unknown`. The exceptions in v3.0 are project **name** and **storTech**, which are blank where not reported.
@@ -234,9 +245,6 @@ Input data files downloaded from various sources are not included in this data r
 
 * **California Energy Commission (CEC) Solar Footprints in California (SFC)**: Downloaded from [CEC Portal](https://cecgis-caenergy.opendata.arcgis.com/datasets/CAEnergy::solar-footprints-in-california/explore), more information at [CA Open Data Portal](https://lab.data.ca.gov/dataset/solar-footprints-in-california), Last Download: 11-16-2026 (Up-to-date as of 11-16-2026), Version 2.0
 
-* **NASA EarthRISE Developers Academy South Carolina (RISESC) Panel-Row Dataset**: Panel-rows and a commission dataset from the EarthRISE Developers Academy South Carolina Disasters Team Fall 2026 Term project implementing and improving upon GM-SEUS, Last Download: 11-16-2026 (Up-to-date as of 11-16-2026), Version 1.0
-  <!-- TODO: add download link and project link for RISESC -->
-
 * **National Lab of the Rockies (NLR) Panel-Segmentation Project in Texas (PanelSeg) Panels, Inverters, and Batteries**: Downloaded from [Duramat Datahub](https://doi.org/10.21948/3022271), Last Download: 07-13-2026 (Up-to-date as of 11-16-2026), Version 1.0
   * 92 arrays with associated panel-rows, inverters, substations, and batteries, processed as part of a [pilot project](https://www.osti.gov/biblio/3022271) implementing the [panel-segmentation](https://panel-segmentation.readthedocs.io/en/latest/) package in Texas, related article in [Progress in Photovoltaics](https://doi.org/10.1002/pip.70001)
 
@@ -273,16 +281,14 @@ Input data files downloaded from various sources are not included in this data r
 
 ### Additional Data
 
-* **LBNL Tracking the Sun (TTS) Public Data File**: Used to acquire annual module efficiency and module wattage for crystalline silicon and thin-film photovoltaic modules through time. Downloaded from [Berkeley Lab Portal](https://emp.lbl.gov/tracking-the-sun/), Version 2025 Edition (public data file dated 09-29-2025)
-  <!-- TODO: confirm the download date of the Tracking the Sun public data file -->
+* **LBNL Tracking the Sun (TTS) Public Data File**: Used to acquire annual module efficiency and module wattage for crystalline silicon and thin-film photovoltaic modules through time. Downloaded from [Berkeley Lab Portal](https://emp.lbl.gov/tracking-the-sun/), Version 2025 Edition (public data file dated 09-29-2025), Last Download: 10-30-2025
 
 * **First Solar Module Datasheets**: Used to acquire CdTe module wattage, dimensions, and efficiency by installation year. Series 2 (PD-5-401-02), Series 3 (PD-5-401-03), Series 4 (PD-5-401-04), Series 6 (PD-5-401-06), and Series 7 (MPD-00903-07)
 
-* **U.S. Energy Information Administration (EIA) Form 860 Data**: Used to separate thin-film module technologies. Downloaded from the EIA Portal, Last Download: 12-07-2026 (Up-to-date as of 12-07-2026), Version 2025
-  <!-- TODO: confirm the EIA Form 860 and Form 923 links; they appear swapped in the script2 header -->
+* **U.S. Energy Information Administration (EIA) Form 860 Data**: Used to separate thin-film module technologies. Downloaded from [EIA Portal](https://www.eia.gov/electricity/data/eia860/), Last Download: 11-16-2026 (Up-to-date as of 11-16-2026), Version 2025
 
-* **U.S. Energy Information Administration (EIA) Form 923 Data (validation only)**: Downloaded from the EIA Portal, Last Download: 11-16-2026 (Up-to-date as of 11-16-2026), Version 2026
+* **U.S. Energy Information Administration (EIA) Form 923 Data (validation only)**: Downloaded from [EIA Portal](https://www.eia.gov/electricity/data/eia923/), Last Download: 12-07-2026 (Up-to-date as of 12-07-2026), Version 2026
 
 * **Rooftop Dataset (prior GM-SEUS version)**: Part of the main GM-SEUS repository, downloaded from [GMSEUS Portal](https://doi.org/10.5281/zenodo.14827818), Last Download: 11-16-2026 (Up-to-date as of 11-16-2026), Version 2.1
 
-* **Commission Dataset (several sources)**: New this version. Compiled from independent Michigan, South Carolina, and general manual verification, and from arrays removed during manual installation year validation. Published with this version and updated in subsequent versions.
+* **Commission Dataset (several sources)**: New this version. Compiled from independent Michigan and general manual verification, and from arrays removed during manual installation year validation. Published with this version and updated in subsequent versions.

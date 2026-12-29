@@ -1,5 +1,5 @@
 <p align="center">
-    <img width="1008" src = "https://github.com/stidjaco/GMSEUS/blob/main/images/GMSEUS_logo_v2_0.png">
+    <img alt="GM-SEUS 2026: Ground-Mounted Solar Energy in the United States" width="1008" src = "images/GMSEUS_logo_v3_0.png">
  </p>
 
 # A harmonized dataset of ground-mounted solar energy in the US with enhanced metadata
@@ -11,7 +11,7 @@ This is the 2026 release of GM-SEUS (version 3.0). All input datasets are up-to-
 This README describes the code. The dataset itself (files, attributes, and source datasets) is described in [`DATA_README.md`](./DATA_README.md), which is also distributed with the data. All technical updates are documented in the `CHANGELOG.md`. Notable changes:
 * projects and arrays are now separate datasets linked by a project ID, motivated in part by [Hu et al. (2025)](https://doi.org/10.1038/s43247-025-02862-5)
 * 11,223 inverter locations added and linked to projects
-* new source datasets added: RISESC, PanelSeg, WestUS, and SATLAS, and new manually digitized panel-rows and array boundaries
+* new source datasets added: PanelSeg, WestUS, and SATLAS, and new manually digitized panel-rows and array boundaries
 * estimated module count and module configuration added
 * improved installation year detection, and one installation year per project
 * new NAIP panel-row extraction from the most recent imagery (through November 2025)
@@ -183,10 +183,12 @@ GMSEUS/
 │   └── Exclusions/      # Rooftop arrays and commission error arrays (geopackage)
 ├── Attributes/
 │   └── Core/            # Attributes of the core datasets (csv)
-└── Docs/                # Data README, data dictionary, and changelog
+└── Docs/                # Data README, changelog, digitization documentation, and source data licenses
 ```
 
 ## Labeled Images for Deep Learning & Pattern Recognition
+**The labeled images are not included in v3.0.** They are only available in the [v2.1 data repository](https://doi.org/10.5281/zenodo.21445384), and will be shared again once they are updated. The description below is for the v2.1 images.
+
 To add value to the dataset, we generate ~17,500 labeled images intended for deep learning and pattern recognition applications. We generated labeled imagery for arrays within GM-SEUS that contained NAIP generated panel-rows (CCVPV or gmseus Source) and with at least 10 identified panel-rows. We also only allowed imagery within the array where panels were present, to reduce panel-row omission error inclusion into the image dataset. Images and masks are provided at 256x256 pixel dimensions. We allowed arrays to contain random point centered image windows equal to 50% of the panel-row containing array area divided by tiled area (e.g., 377,500 m² / 23,593 m² * 0.5 = ~8 tiles). This resulted in ~17,500 images and masks over 4,605 arrays.
 
 ![alt text](images/image_mask_pairs.png "Deep learning and pattern recognition use case image product examples")
