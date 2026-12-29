@@ -23,7 +23,7 @@ This is the 2026 release of GM-SEUS (version 3.0). All input datasets are up-to-
 ## GM-SEUS Dataset Description
 All derived data products are available in this Zenodo Repository. All input datasets can be downloaded from the source files described in **Downloaded Data Files**. All intermediate products are available upon request, and are automatically generated in the processing of the code repository.
 
-GM-SEUS v3.0 includes 20,565 commercial- and utility-scale ground-mounted solar photovoltaic and concentrating solar energy projects (265.5 GW<sub>DC</sub>), comprising 33,253 arrays and spanning 4,595 km<sup>2</sup> of project area. Of these, 23,927 arrays (140.0 GW<sub>DC</sub>) include detailed panel-row geometries, comprising 5.4 million unique solar panel-rows across 901 km<sup>2</sup>. When restricted to arrays with high source confidence (**sourceConf**), the dataset contains 28,822 arrays, representing 181.4 GW<sub>DC</sub> and 3,100 km<sup>2</sup>. The dataset also includes 11,223 inverters within 944 projects.
+GM-SEUS v3.0 includes 20,565 commercial- and utility-scale ground-mounted solar photovoltaic and concentrating solar energy projects (265.5 GW<sub>DC</sub>), comprising 33,253 arrays and spanning 4,595 km<sup>2</sup> of project area. Of these, 15,316 projects (160.5 GW<sub>DC</sub>) include detailed panel-row geometries, comprising 5.4 million unique solar panel-rows across 901 km<sup>2</sup>. When restricted to projects with high source confidence (**sourceConf**), the dataset contains 16,668 projects, representing 181.3 GW<sub>DC</sub> and 3,354 km<sup>2</sup> of project area. The dataset also includes 11,223 inverters within 944 projects.
 
 The dataset hierarchy is as follows:
 
@@ -248,7 +248,7 @@ Input data files downloaded from various sources are not included in this data r
 * **National Lab of the Rockies (NLR) Panel-Segmentation Project in Texas (PanelSeg) Panels, Inverters, and Batteries**: Downloaded from [Duramat Datahub](https://doi.org/10.21948/3022271), Last Download: 07-13-2026 (Up-to-date as of 11-16-2026), Version 1.0
   * 92 arrays with associated panel-rows, inverters, substations, and batteries, processed as part of a [pilot project](https://www.osti.gov/biblio/3022271) implementing the [panel-segmentation](https://panel-segmentation.readthedocs.io/en/latest/) package in Texas, related article in [Progress in Photovoltaics](https://doi.org/10.1002/pip.70001)
 
-* **Solar PV Boundary Delineation Project within the Western Interconnection in the United States (WestUS) Panels and Arrays**: Projects and arrays downloaded from [Zenodo Portal](https://zenodo.org/records/17058756), related article in [Communications Earth and Environment](https://doi.org/10.1038/s43247-025-02862-5), Last Download: 07-12-2024 (Up-to-date as of 11-16-2026), Version 1.0
+* **Solar PV Boundary Delineation Project within the Western Interconnection in the United States (WestUS) Panels and Arrays**: Projects and arrays downloaded from [Zenodo Portal](https://doi.org/10.5281/zenodo.17058755), related article in [Communications Earth and Environment](https://doi.org/10.1038/s43247-025-02862-5), Last Download: 07-12-2024 (Up-to-date as of 11-16-2026), Version 1.0
 
 * **California's Central Valley Photovoltaic Dataset (CCVPV) Arrays and Panels**: Downloaded from [figshare](https://doi.org/10.6084/m9.figshare.23629326.v1), related article in [Science of the Total Environment](https://doi.org/10.1016/j.scitotenv.2022.155240), Last Download: 07-18-2024 (Up-to-date as of 11-16-2026), Version 1.0
 
@@ -286,8 +286,6 @@ Input data files downloaded from various sources are not included in this data r
 * **First Solar Module Datasheets**: Used to acquire CdTe module wattage, dimensions, and efficiency by installation year. Series 2 (PD-5-401-02), Series 3 (PD-5-401-03), Series 4 (PD-5-401-04), Series 6 (PD-5-401-06), and Series 7 (MPD-00903-07)
 
 * **U.S. Energy Information Administration (EIA) Form 860 Data**: Used to separate thin-film module technologies. Downloaded from [EIA Portal](https://www.eia.gov/electricity/data/eia860/), Last Download: 11-16-2026 (Up-to-date as of 11-16-2026), Version 2025
-
-* **U.S. Energy Information Administration (EIA) Form 923 Data (validation only)**: Downloaded from [EIA Portal](https://www.eia.gov/electricity/data/eia923/), Last Download: 12-07-2026 (Up-to-date as of 12-07-2026), Version 2026
 
 * **Rooftop Dataset (prior GM-SEUS version)**: Part of the main GM-SEUS repository, downloaded from [GMSEUS Portal](https://doi.org/10.5281/zenodo.14827818), Last Download: 11-16-2026 (Up-to-date as of 11-16-2026), Version 2.1
 

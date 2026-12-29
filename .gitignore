@@ -8,5 +8,3 @@ __pycache__/
 *.egg-info/
 Thumbs.db
 
-# Working notes, not tracked for now
-src/DECISION_LOG.md
