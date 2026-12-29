@@ -1,4 +1,9 @@
 modules/dev/archive/
+modules/dev/CdTe_Material/
+modules/dev/getGeneration/
+modules/dev/getGridEmissions/
+modules/dev/getUpstreamEmissions/
+modules/dev/getLULC/
 modules/dev/playground.ipynb
 modules/dev/makeMethodsDeck.py
 modules/dev/GenEmissions_MethodsOverview.pptx
