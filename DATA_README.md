@@ -84,7 +84,7 @@ Exclusion datasets are non-exhaustive, and are intended as exclusionary resource
 * **sourceDataLicenses**: Input spatial dataset licensing information, documentation, and GM-SEUS compliance, xlsx
 
 ### Products not updated in this version
-The NAIP training dataset (`NAIPtrainRF`), random forest classifier (`NAIPclassifyRF`), and labeled images for deep learning (`LabeledImages`) have not been updated beyond earlier versions, and remain available in the [v2.1 data repository](https://doi.org/10.5281/zenodo.14827818). The digitization workflow documentation has not been updated since v2.0, and is included in `Docs/`.
+The labeled images for deep learning (`LabeledImages`) are **not included in v3.0**. They are only available in the [v2.1 data repository](https://doi.org/10.5281/zenodo.21445384), and will be shared again once they are updated. The NAIP training dataset (`NAIPtrainRF`) and random forest classifier (`NAIPclassifyRF`) have also not been updated, and are only available in the v2.1 data repository. The digitization workflow documentation has not been updated since v2.0, and is included in `Docs/`.
 
 ## Attribute Fields
 Missing numeric values are `-9999`, and missing categorical values are `unknown`. The exceptions in v3.0 are project **name** and **storTech**, which are blank where not reported.

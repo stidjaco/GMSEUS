@@ -187,6 +187,8 @@ GMSEUS/
 ```
 
 ## Labeled Images for Deep Learning & Pattern Recognition
+**The labeled images are not included in v3.0.** They are only available in the [v2.1 data repository](https://doi.org/10.5281/zenodo.21445384), and will be shared again once they are updated. The description below is for the v2.1 images.
+
 To add value to the dataset, we generate ~17,500 labeled images intended for deep learning and pattern recognition applications. We generated labeled imagery for arrays within GM-SEUS that contained NAIP generated panel-rows (CCVPV or gmseus Source) and with at least 10 identified panel-rows. We also only allowed imagery within the array where panels were present, to reduce panel-row omission error inclusion into the image dataset. Images and masks are provided at 256x256 pixel dimensions. We allowed arrays to contain random point centered image windows equal to 50% of the panel-row containing array area divided by tiled area (e.g., 377,500 m² / 23,593 m² * 0.5 = ~8 tiles). This resulted in ~17,500 images and masks over 4,605 arrays.
 
 ![alt text](images/image_mask_pairs.png "Deep learning and pattern recognition use case image product examples")
