@@ -116,7 +116,7 @@ Code/
 │   │   ├── srcSupp/             # Supplementary/auxiliary scripts
 │   │   ├── createLabeledImages/ # Deep-learning image/mask generation
 │   │   └── digitizeGeoref/      # Manual georeferenced digitization workflow
-│   └── dev/                     # Internal / work-in-progress (gitignored)
+│   └── dev/                     # Work in progress, not part of the main pipeline
 ├── envFiles/                    # Conda/mamba environment specs (*.yml / *.yaml)
 ├── utils/                       # Utility modules (gmseusUtils.py, osmUtils.py, geeUtils.js)
 ├── images/                      # Figures/graphics used by the README
@@ -170,7 +170,7 @@ Manual Digitization Workflow — `modules/active/digitizeGeoref/` — scripts us
 * `script_digitizePanelRows.js`: GEE file for manually digitizing panel-row bounds within GM-SEUS arrays that lack panel-row geometry.
 * `script_prepareNewDigPanels.ipynb`: Python file for preparing the newly digitized panel-rows (and corresponding arrays) for Zenodo and OpenStreetMap upload.
 
-Development — `modules/dev/` — gitignored; used for internal work-in-progress that is intentionally not published to the repo (e.g., `script11_processLULC.ipynb`).
+Development — `modules/dev/` — work in progress that is not part of the main pipeline or the current release, and may change or be incomplete. Its contents are not published to the repo (see `.gitignore`).
   
 ## Dataset Description
 
