@@ -11,7 +11,7 @@ This is the 2026 release of GM-SEUS (version 3.0). All input datasets are up-to-
 This README describes the code. The dataset itself (files, attributes, and source datasets) is described in [`DATA_README.md`](./DATA_README.md), which is also distributed with the data. All technical updates are documented in the `CHANGELOG.md`. Notable changes:
 * projects and arrays are now separate datasets linked by a project ID, motivated in part by [Hu et al. (2025)](https://doi.org/10.1038/s43247-025-02862-5)
 * 11,223 inverter locations added and linked to projects
-* new source datasets added: RISESC, PanelSeg, WestUS, and SATLAS, and new manually digitized panel-rows and array boundaries
+* new source datasets added: PanelSeg, WestUS, and SATLAS, and new manually digitized panel-rows and array boundaries
 * estimated module count and module configuration added
 * improved installation year detection, and one installation year per project
 * new NAIP panel-row extraction from the most recent imagery (through November 2025)
@@ -183,7 +183,7 @@ GMSEUS/
 │   └── Exclusions/      # Rooftop arrays and commission error arrays (geopackage)
 ├── Attributes/
 │   └── Core/            # Attributes of the core datasets (csv)
-└── Docs/                # Data README, data dictionary, and changelog
+└── Docs/                # Data README, changelog, digitization documentation, and source data licenses
 ```
 
 ## Labeled Images for Deep Learning & Pattern Recognition
