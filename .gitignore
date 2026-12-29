@@ -4,6 +4,8 @@ modules/dev/getGeneration/
 modules/dev/getGridEmissions/
 modules/dev/getUpstreamEmissions/
 modules/dev/getLULC/
+modules/dev/processGenEmissions.ipynb
+modules/dev/genEmissions_discussionNotes.md
 modules/dev/playground.ipynb
 modules/dev/makeMethodsDeck.py
 modules/dev/GenEmissions_MethodsOverview.pptx

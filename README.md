@@ -170,7 +170,7 @@ Manual Digitization Workflow — `modules/active/digitizeGeoref/` — scripts us
 * `script_digitizePanelRows.js`: GEE file for manually digitizing panel-row bounds within GM-SEUS arrays that lack panel-row geometry.
 * `script_prepareNewDigPanels.ipynb`: Python file for preparing the newly digitized panel-rows (and corresponding arrays) for Zenodo and OpenStreetMap upload.
 
-Development — `modules/dev/` — work in progress that is not part of the main pipeline or the current release, and may change or be incomplete. Most of this folder is not published to the repo (see `.gitignore`).
+Development — `modules/dev/` — work in progress that is not part of the main pipeline or the current release, and may change or be incomplete. Its contents are not published to the repo (see `.gitignore`).
   
 ## Dataset Description
 
