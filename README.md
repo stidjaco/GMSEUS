@@ -8,7 +8,7 @@ Code repository for creating and maintaining the Ground-Mounted Solar Energy in 
 ## Current Version Notes
 This is the 2026 release of GM-SEUS (version 3.0). All input datasets are up-to-date through November 16th, 2026. The Zenodo repository for the dataset, version notes, and documentation can be found [here](https://doi.org/10.5281/zenodo.14827818), and for the current code version can be found [here](https://doi.org/10.5281/zenodo.14829529).
 
-This README describes the code. The dataset itself (files, attributes, and source datasets) is described in [`DATA_README.md`](./DATA_README.md), which is also distributed with the data. All technical updates are documented in the `CHANGELOG.md`. Notable changes:
+This README describes the code. The dataset itself (files, attributes, and source datasets) is described in [`DATA_README.md`](./DATA_README.md), which is also distributed with the data. All technical updates are documented in the [`CHANGELOG.md`](./CHANGELOG.md). Methods that were tested, kept, or dropped, known limitations, and planned fixes are documented in the [`DECISION_LOG.md`](./src/DECISION_LOG.md). Notable changes:
 * projects and arrays are now separate datasets linked by a project ID, motivated in part by [Hu et al. (2025)](https://doi.org/10.1038/s43247-025-02862-5)
 * 11,223 inverter locations added and linked to projects
 * new source datasets added: PanelSeg, WestUS, and SATLAS, and new manually digitized panel-rows and array boundaries
@@ -110,7 +110,7 @@ The printed path should point to your local `gmseusUtils.py` in this repository 
 
 ```
 Code/
-├── src/                         # Main pipeline (script1 → script9)
+├── src/                         # Main pipeline (script1 → script9), and DECISION_LOG.md
 ├── modules/
 │   ├── active/
 │   │   ├── srcSupp/             # Supplementary/auxiliary scripts
@@ -153,6 +153,7 @@ Main Pipeline — `src/` — all files require the completion of all prior files
 * `src/script7_getCoreAttributes.ipynb`: Python file for preparing and harmonizing all final GM-SEUS attributes, including using _pvlib_ to estimate the optimum tilt angle of fixed-axis (and mixed-axis) arrays (in v3.0, tilt was temporarily estimated from latitude, because PVGIS was offline).
 * `src/script8_prepRepository.ipynb`: Python file for preparing the final checks and exports for upload to the Zenodo Repository.
 * `src/script9_technicalValidation.ipynb`: Python file for processing technical validation of GM-SEUS.
+* `src/DECISION_LOG.md`: Record of methods that were tested, kept, or dropped, temporary fixes, known limitations, and planned fixes for the next version.
 
 Supplementary Modules — `modules/active/srcSupp/` — auxiliary/optional scripts used alongside the main pipeline:
 * `scriptTrainRF.js`: GEE file for compiling and assessing the new landcover training dataset to classify solar panel-rows in NAIP imagery.
